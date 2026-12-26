@@ -1,6 +1,20 @@
 --- a/sdata/subcmd-install/3.files.sh
 +++ b/sdata/subcmd-install/3.files.sh
-@@ -987,6 +987,9 @@
+@@ -716,7 +716,12 @@
+ # Config (use defaults for distribution)
+ if [[ -f "defaults/config.json" ]]; then
+   v mkdir -p "${DOTS_CORE_CONFDIR}"
+-  install_file__auto_backup "defaults/config.json" "${DOTS_CORE_CONFDIR}/config.json"
++  # A config.json from before the first start that says it is complete is kept
++  if [[ "$(jq -r '.welcomeWizard.completed // false' "${DOTS_CORE_CONFDIR}/config.json" 2>/dev/null)" == true ]]; then
++    log_success "Preserving the iNiR settings that came with the system"
++  else
++    install_file__auto_backup "defaults/config.json" "${DOTS_CORE_CONFDIR}/config.json"
++  fi
+ fi
+ if command -v jq >/dev/null 2>&1 \
+     && [[ -f "${DOTS_CORE_CONFDIR}/config.json" ]] \
+@@ -987,6 +992,9 @@
  DEFAULT_WALLPAPER=""
  if [[ -n "$INIR_WALLS_DEFAULT_OVERRIDE" && -f "$INIR_WALLS_DEFAULT_OVERRIDE" && -s "$INIR_WALLS_DEFAULT_OVERRIDE" ]]; then
    DEFAULT_WALLPAPER="$INIR_WALLS_DEFAULT_OVERRIDE"
@@ -10,7 +24,7 @@
  elif [[ -s "${USER_WALLPAPERS_DIR}/G5uBmitWkAAyk8s.jpg" ]]; then
    DEFAULT_WALLPAPER="${USER_WALLPAPERS_DIR}/G5uBmitWkAAyk8s.jpg"
  fi
-@@ -1086,6 +1089,10 @@
+@@ -1086,6 +1094,10 @@
    if [[ -f "${QUICKSHELL_FIRST_RUN_FILE}" ]]; then
      x rm -f "${QUICKSHELL_FIRST_RUN_FILE}"
    fi

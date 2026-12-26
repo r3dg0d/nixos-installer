@@ -10,8 +10,10 @@ let
   inherit (inputs) dotfiles;
   upstream = import "${dotfiles}/home/home.nix" { inherit config lib pkgs; };
 
-  # iNiR's first-run settings, from the dotfiles, for the programs installed here.
-  inirSeed = lib.recursiveUpdate
+  # iNiR's first-run settings: its own defaults, then the dotfiles', then what
+  # fits the programs installed here. Complete, because iNiR keeps this file as
+  # it is instead of installing its defaults over it.
+  inirSeed = lib.foldl' lib.recursiveUpdate (lib.importJSON "${inputs.inir}/defaults/config.json") [
     (lib.importJSON "${dotfiles}/home/inir-defaults.json")
     {
       apps = {
@@ -29,7 +31,8 @@ let
       shellUpdates.enabled = false;
       # Everything the welcome asks is set here. `inir welcome` still opens it.
       welcomeWizard.completed = true;
-    };
+    }
+  ];
 
   inherit (desktop) wallpaper;
 
