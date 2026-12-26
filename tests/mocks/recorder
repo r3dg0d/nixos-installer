@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Stands in for every command that would change something, and writes down how
+# it was called. $MOCK_FAIL is a pattern of calls that fail; the hook files in
+# $MOCK_HOOKS add behaviour.
+name="${0##*/}"
+echo "$name $*" >>"$MOCK_CALLS"
+if [ -n "${MOCK_FAIL:-}" ] && [[ "$name $*" == $MOCK_FAIL ]]; then
+  echo "$name: failed on purpose" >&2
+  exit 1
+fi
+if [ -f "$MOCK_HOOKS/$name" ]; then
+  # shellcheck source=/dev/null
+  . "$MOCK_HOOKS/$name"
+fi
+exit 0

@@ -1,653 +1,819 @@
 #!/usr/bin/env bash
-# r3dg0d/nixos-installer — install NixOS with niri + SDDM and clone a GitHub user's repos.
+# nixos-installer: install NixOS with the niri + iNiR desktop from the live ISO.
 #
 #   curl -fsSL https://raw.githubusercontent.com/r3dg0d/nixos-installer/main/install.sh | sudo bash
 #   curl -fsSL .../install.sh | sudo bash -s -- --dry-run
 #
-# THIS WIPES THE TARGET DISK. Read it first. MIT licensed.
-set -euo pipefail
+# This erases the disk you choose, after asking. MIT licensed.
+#
+# The script works from a complete copy of the repository. When it is run on its
+# own (through curl, or as a single file) it first downloads one revision of
+# the whole repository and continues with the install.sh in there, so that all
+# parts always belong together. NI_REF=<commit, tag or branch> picks the revision.
+set -Eeuo pipefail
 
-VERSION="0.1.0"
-LOG_TMP="/tmp/r3dg0d-installer.log"
-LOG_TARGET="/var/log/r3dg0d-installer.log"
+VERSION=2.0.0
+RELEASE=26.11
+REPOSITORY="${NI_INSTALLER_REPO:-r3dg0d/nixos-installer}"
 
-# ---------- defaults (env overrides: NI_*) ----------
+bootstrap() {
+  local ref="${NI_REF:-main}" rev dir url
+  fail() {
+    printf 'ERROR: %s\nNothing was changed.\n' "$*" >&2
+    exit 1
+  }
+  command -v curl >/dev/null || fail "curl is needed to download the installer"
+  [[ "$ref" =~ ^[A-Za-z0-9._/-]+$ ]] || fail "NI_REF is not a valid revision: $ref"
+  rev="$ref"
+  if ! [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+    # Settle on one commit now; a branch could move between two downloads.
+    rev="$(curl -fsSL --retry 3 --max-time 30 -H 'Accept: application/vnd.github.sha' \
+      "${NI_GITHUB_API:-https://api.github.com}/repos/$REPOSITORY/commits/$ref")" \
+      || fail "could not look up \"$ref\" on GitHub. Check the network, or set NI_REF to a full commit ID."
+    [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || fail "GitHub did not return a commit for \"$ref\""
+  fi
+  dir="$(mktemp -d /tmp/nixos-installer.XXXXXX)"
+  url="${NI_GITHUB_URL:-https://github.com}/$REPOSITORY/archive/$rev.tar.gz"
+  printf 'Downloading nixos-installer %s\n' "${rev:0:12}" >&2
+  curl -fsSL --retry 3 --max-time 120 "$url" -o "$dir/source.tar.gz" || fail "could not download $url"
+  mkdir "$dir/source"
+  tar -xzf "$dir/source.tar.gz" -C "$dir/source" --strip-components=1 --no-same-owner || fail "the download is damaged"
+  [ -f "$dir/source/lib/common.sh" ] || fail "revision ${rev:0:12} is older than installer 2.0 and cannot be started this way"
+  export NI_SOURCE_REVISION="$rev"
+  # Prompts use the terminal; stdin is this script when it comes from a pipe.
+  exec bash "$dir/source/install.sh" "$@" </dev/null
+}
+
+SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-/nonexistent/x}")" 2>/dev/null && pwd || true)"
+if [ -z "$SOURCE_DIR" ] || [ ! -f "$SOURCE_DIR/lib/common.sh" ] || [ ! -f "$SOURCE_DIR/flake.lock" ]; then
+  bootstrap "$@"
+fi
+
+# shellcheck source=lib/common.sh
+. "$SOURCE_DIR/lib/common.sh"
+# shellcheck source=lib/disk.sh
+. "$SOURCE_DIR/lib/disk.sh"
+# shellcheck source=lib/hardware.sh
+. "$SOURCE_DIR/lib/hardware.sh"
+# shellcheck source=lib/config.sh
+. "$SOURCE_DIR/lib/config.sh"
+# shellcheck source=lib/repos.sh
+. "$SOURCE_DIR/lib/repos.sh"
+
+# ---------- choices (options win over NI_* variables) ----------
 DISK="${NI_DISK:-}"
-HOSTNAME_="${NI_HOSTNAME:-}"
-USERNAME="${NI_USER:-}"
+HOST_NAME="${NI_HOSTNAME:-}"
+USER_NAME="${NI_USER:-}"
 PASSWORD="${NI_PASSWORD:-}"
 PASSWORD_HASH="${NI_PASSWORD_HASH:-}"
 TIMEZONE="${NI_TIMEZONE:-}"
 LOCALE="${NI_LOCALE:-}"
 KEYMAP="${NI_KEYMAP:-}"
+KEY_VARIANT="${NI_KEYMAP_VARIANT:-}"
 SWAP_GB="${NI_SWAP_GB:-}"
-LUKS="${NI_LUKS:-}"                 # yes|no
+LUKS="${NI_LUKS:-}"
 LUKS_PASSWORD="${NI_LUKS_PASSWORD:-}"
-FS="${NI_FS:-}"                     # ext4|btrfs
+FS="${NI_FS:-}"
+PROFILE="${NI_PROFILE:-}"
+APPS="${NI_APPS:-}"
+TOOLS="${NI_TOOLS:-}"
+GPU="${NI_GPU:-auto}"
+TERMINAL="${NI_TERMINAL:-ghostty}"
 GH_USER="${NI_GITHUB_USER:-r3dg0d}"
-REPOS="${NI_REPOS:-}"               # comma-separated explicit list; empty = fetch from API
-CLONE_REPOS="${NI_CLONE_REPOS:-yes}"
-SYSTEM_REPOS="${NI_SYSTEM_REPOS:-yes}"  # first boot: post-install.sh builds repos system-wide
-BUILD_REPOS="${NI_BUILD_REPOS:-no}"     # first boot: per-user nix profile mode (legacy)
-TERMINAL="${NI_TERMINAL:-}"          # ghostty with --rice, otherwise alacritty (niri default Mod+T)
-RICE="${NI_RICE:-yes}"                 # deep-space rice from r3dg0d/dotfiles
-DOTFILES_REPO="${NI_DOTFILES_REPO:-https://github.com/r3dg0d/dotfiles.git}"
-CONFIRM_WIPE="${NI_CONFIRM_WIPE:-}" # unattended: must equal the disk name
-DRY_RUN=no
-ASSUME_DEFAULTS=no
+REPOS="${NI_REPOS:-}"
+CLONE_REPOS="${NI_CLONE_REPOS:-}"
+OPTIONAL="${NI_OPTIONAL:-yes}"
+CONFIRM_WIPE="${NI_CONFIRM_WIPE:-}"
+# Out of the environment of everything started from here on.
+unset NI_PASSWORD NI_PASSWORD_HASH NI_LUKS_PASSWORD
+REVISION="${NI_SOURCE_REVISION:-$(cat "$SOURCE_DIR/REVISION" 2>/dev/null || git -C "$SOURCE_DIR" rev-parse HEAD 2>/dev/null || echo unknown)}"
 
 usage() {
   cat <<USAGE
-r3dg0d nixos-installer $VERSION — installs NixOS + niri + SDDM and clones GitHub repos.
+nixos-installer $VERSION: NixOS $RELEASE with the niri + iNiR desktop.
 
-Usage: install.sh [options]          (run as root from the NixOS live ISO)
+Usage: install.sh [options]      run as root from the NixOS live ISO
 
-  --disk DEV              target disk, e.g. /dev/nvme0n1 (WIPED)
+Anything you do not give as an option is asked, or taken from its default
+with --defaults.
+
+What to install
+  --profile NAME          minimal      base system, no graphical desktop
+                          desktop      niri, iNiR, NiriCapture and essentials (default)
+                          workstation  desktop plus applications you choose
+  --apps A,B              application groups: $(app_names)
+                          or "none"
+  --tools A,B             r3dg0d's own command-line tools and fonts, or "none"
+                          (names: nixos-apps list, or data/personal-tools.json)
+  --gpu auto|LIST         nvidia, amd, intel or a list such as intel,nvidia
+  --terminal NAME         ghostty (default), alacritty or foot
+  --no-post-install       leave out all optional applications
+
+Disk (everything on it is erased)
+  --disk DEV              for example /dev/nvme0n1
+  --fs ext4|btrfs         default: ext4
+  --luks | --no-luks      encrypt the system partition (default: no)
+  --luks-password-file F  read the passphrase from the first line of F
+  --swap GB               swap partition in GiB (default: 0; RAM is compressed instead)
+  --confirm-wipe DEV      confirm erasing DEV without the question; has to equal --disk
+
+You and the computer
+  --user NAME             login name, may use sudo
+  --password-file F       read the password from the first line of F
+  --password-hash-file F  read a mkpasswd hash from the first line of F
   --hostname NAME         default: nixos
-  --user NAME             login user (added to wheel)
-  --password PW           plaintext (hashed with mkpasswd); or env NI_PASSWORD_HASH
-  --timezone TZ           default: UTC        e.g. America/Los_Angeles
-  --locale LOCALE         default: en_US.UTF-8
-  --keymap MAP            default: us (console + XKB layout)
-  --swap GB               swap partition size in GiB, 0 = none (default 0)
-  --luks | --no-luks      encrypt root with LUKS2 (default: no)
-  --luks-password PW      LUKS passphrase (else prompted)
-  --fs ext4|btrfs         default: ext4 (btrfs uses @, @home, @nix subvolumes)
-  --terminal ghostty|alacritty|foot
-                          default: ghostty with --rice, else alacritty (niri's default Mod+T)
-  --rice | --no-rice      apply the deep-space rice from github.com/r3dg0d/dotfiles: niri, ghostty,
-                          waybar, fuzzel, mako, fastfetch configs + SDDM theme + wallpaper (default: on)
-  --github-user NAME      whose public repos to clone (default: r3dg0d)
-  --repos a,b,c           explicit repo list instead of querying the GitHub API
-  --no-repos              do not clone any repos
-  --system-repos | --no-system-repos
-                          on first boot, run post-install.sh as root: build each repo and add it to
-                          environment.systemPackages via /etc/nixos/r3dg0d-repos.nix (default: on)
-  --build-repos | --no-build-repos
-                          on first boot, install flake packages into the user's nix profile
-                          instead/as well (default: off)
-  --confirm-wipe DEV      unattended: confirm wiping DEV (must equal --disk)
-  --defaults              accept defaults for anything not given (still asks for disk/user/password)
-  --dry-run               print the plan and change nothing
-  -h, --help              this help
+  --timezone TZ           for example Europe/Berlin (default: UTC)
+  --locale L              for example de_DE.UTF-8 (default: en_US.UTF-8)
+  --keymap LAYOUT         keyboard layout, for example us, gb or de (default: us)
+  --keymap-variant V      for example dvorak or nodeadkeys
 
-Every option also has an env var: NI_DISK NI_HOSTNAME NI_USER NI_PASSWORD
-NI_PASSWORD_HASH NI_TIMEZONE NI_LOCALE NI_KEYMAP NI_SWAP_GB NI_LUKS NI_LUKS_PASSWORD
-NI_FS NI_TERMINAL NI_RICE NI_GITHUB_USER NI_REPOS NI_CLONE_REPOS NI_SYSTEM_REPOS NI_BUILD_REPOS
-NI_CONFIRM_WIPE.
+Source code
+  --clone-repos           clone all public repositories of --github-user to ~/src
+  --repos A,B             clone only these
+  --no-repos              clone nothing (default)
+  --github-user NAME      default: r3dg0d
+
+Running
+  --dry-run               show everything that would happen and change nothing
+  --defaults              use defaults instead of asking; disk, user and password
+                          are still needed
+  --debug                 show commands as they run, and Nix error traces
+  --version, -h, --help
+
+Environment variables: NI_DISK NI_HOSTNAME NI_USER NI_PASSWORD NI_PASSWORD_HASH
+NI_TIMEZONE NI_LOCALE NI_KEYMAP NI_KEYMAP_VARIANT NI_SWAP_GB NI_LUKS
+NI_LUKS_PASSWORD NI_FS NI_PROFILE NI_APPS NI_TOOLS NI_GPU NI_TERMINAL
+NI_GITHUB_USER NI_REPOS NI_CLONE_REPOS NI_CONFIRM_WIPE NI_BOOT_MODE NI_REF
 USAGE
 }
 
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --disk) DISK="$2"; shift ;;
-    --hostname) HOSTNAME_="$2"; shift ;;
-    --user) USERNAME="$2"; shift ;;
-    --password) PASSWORD="$2"; shift ;;
-    --timezone) TIMEZONE="$2"; shift ;;
-    --locale) LOCALE="$2"; shift ;;
-    --keymap) KEYMAP="$2"; shift ;;
-    --swap) SWAP_GB="$2"; shift ;;
-    --luks) LUKS=yes ;;
-    --no-luks) LUKS=no ;;
-    --luks-password) LUKS_PASSWORD="$2"; shift ;;
-    --fs) FS="$2"; shift ;;
-    --terminal) TERMINAL="$2"; shift ;;
-    --rice) RICE=yes ;;
-    --no-rice) RICE=no ;;
-    --github-user) GH_USER="$2"; shift ;;
-    --repos) REPOS="$2"; shift ;;
-    --no-repos) CLONE_REPOS=no ;;
-    --system-repos) SYSTEM_REPOS=yes ;;
-    --no-system-repos) SYSTEM_REPOS=no ;;
-    --build-repos) BUILD_REPOS=yes ;;
-    --no-build-repos) BUILD_REPOS=no ;;
-    --confirm-wipe) CONFIRM_WIPE="$2"; shift ;;
-    --defaults) ASSUME_DEFAULTS=yes ;;
-    --dry-run) DRY_RUN=yes ;;
-    -h|--help) usage; exit 0 ;;
-    *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
+# Names in the data files: keys at the top level, indented by two spaces.
+json_names() { sed -n 's/^  "\([^"]*\)":.*/\1/p' "$SOURCE_DIR/data/$1.json"; }
+app_names() { json_names categories | paste -sd ' '; }
+app_description() { sed -n "s/^  \"$1\": \"\\(.*\\)\",\\{0,1\\}\$/\\1/p" "$SOURCE_DIR/data/categories.json"; }
+
+parse_args() {
+  local opt
+  while [ $# -gt 0 ]; do
+    opt="$1"
+    case "$opt" in
+      --disk | --hostname | --user | --password-file | --password-hash-file | --timezone | --locale | --keymap | \
+        --keymap-variant | --swap | --luks-password-file | --fs | --profile | --apps | --tools | --gpu | --terminal | \
+        --github-user | --repos | --confirm-wipe)
+        [ $# -ge 2 ] && [ -n "$2" ] || usage_error "$opt needs a value"
+        ;;
+    esac
+    case "$opt" in
+      --disk)
+        DISK="$2"
+        shift
+        ;;
+      --hostname)
+        HOST_NAME="$2"
+        shift
+        ;;
+      --user)
+        USER_NAME="$2"
+        shift
+        ;;
+      --password-file)
+        read_secret_file PASSWORD "$2"
+        shift
+        ;;
+      --password-hash-file)
+        read_secret_file PASSWORD_HASH "$2"
+        shift
+        ;;
+      --timezone)
+        TIMEZONE="$2"
+        shift
+        ;;
+      --locale)
+        LOCALE="$2"
+        shift
+        ;;
+      --keymap)
+        KEYMAP="$2"
+        shift
+        ;;
+      --keymap-variant)
+        KEY_VARIANT="$2"
+        shift
+        ;;
+      --swap)
+        SWAP_GB="$2"
+        shift
+        ;;
+      --luks) LUKS=yes ;;
+      --no-luks) LUKS=no ;;
+      --luks-password-file)
+        read_secret_file LUKS_PASSWORD "$2"
+        shift
+        ;;
+      --fs)
+        FS="$2"
+        shift
+        ;;
+      --profile)
+        PROFILE="$2"
+        shift
+        ;;
+      --apps)
+        APPS="$2"
+        shift
+        ;;
+      --tools)
+        TOOLS="$2"
+        shift
+        ;;
+      --gpu)
+        GPU="$2"
+        shift
+        ;;
+      --terminal)
+        TERMINAL="$2"
+        shift
+        ;;
+      --github-user)
+        GH_USER="$2"
+        shift
+        ;;
+      --repos)
+        REPOS="$2"
+        CLONE_REPOS=yes
+        shift
+        ;;
+      --clone-repos) CLONE_REPOS=yes ;;
+      --no-repos)
+        CLONE_REPOS=no
+        REPOS=''
+        ;;
+      --no-post-install) OPTIONAL=no ;;
+      --confirm-wipe)
+        CONFIRM_WIPE="$2"
+        shift
+        ;;
+      --defaults) ASSUME_DEFAULTS=yes ;;
+      --dry-run) DRY_RUN=yes ;;
+      --debug) DEBUG=yes ;;
+      --version)
+        echo "nixos-installer $VERSION ($REVISION)"
+        exit 0
+        ;;
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      # Options of installer 0.1.
+      --password | --luks-password)
+        usage_error "$opt was removed: other programs and logs can see command lines. Use $opt-file, or let the installer ask."
+        ;;
+      --rice)
+        PROFILE="${PROFILE:-desktop}"
+        DEPRECATED+=("$opt is now --profile desktop, the default")
+        ;;
+      --no-rice) usage_error "$opt was removed with the old theme. Use --profile minimal for a system without a desktop." ;;
+      --system-repos | --build-repos) DEPRECATED+=("$opt has no effect any more; choose applications with --tools") ;;
+      --no-system-repos | --no-build-repos) ;;
+      *) usage_error "unknown option: $opt" ;;
+    esac
+    shift
+  done
+}
+DEPRECATED=()
+usage_error() {
+  say "$1"
+  say "See: install.sh --help"
+  exit 2
+}
+
+# ---------- validators: print what is wrong and return 1 ----------
+valid_hostname() {
+  [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] \
+    || {
+      echo "Use letters, digits and hyphens for the hostname, up to 63, not starting or ending with a hyphen."
+      return 1
+    }
+}
+valid_username() {
+  [[ "$1" =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] \
+    || {
+      echo "Use lower-case letters, digits, - and _ for the login name, starting with a letter."
+      return 1
+    }
+  # Accounts NixOS creates itself.
+  if in_list "$1" root nobody messagebus polkituser sshd sddm rtkit geoclue nscd avahi flatpak wivrn fwupd-refresh \
+    greeter ydotool input video audio wheel users disk tty render kvm uucp lp cdrom tape dialout floppy adm nogroup \
+    || [[ "$1" = systemd-* || "$1" = nixbld* ]]; then
+    echo "\"$1\" is a name the system uses itself. Choose another one."
+    return 1
+  fi
+}
+valid_timezone() {
+  local dir
+  [[ "$1" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] || {
+    echo "\"$1\" is not a timezone. Examples: Europe/Berlin, America/New_York, UTC."
+    return 1
+  }
+  for dir in "${NI_ZONEINFO:-/etc/zoneinfo}" /usr/share/zoneinfo; do
+    [ -d "$dir" ] || continue
+    [ -f "$dir/$1" ] || {
+      echo "There is no timezone \"$1\". Examples: Europe/Berlin, America/New_York, UTC."
+      return 1
+    }
+    return 0
+  done
+}
+valid_locale() {
+  local name="${1%.UTF-8}"
+  if [ "$1" = "$name" ] || ! grep -qxF -- "$name" "$SOURCE_DIR/data/locales.txt"; then
+    echo "\"$1\" is not a locale. It looks like en_US.UTF-8, de_DE.UTF-8 or pt_BR.UTF-8."
+    return 1
+  fi
+}
+valid_keymap() {
+  grep -qxF -- "$1" "$SOURCE_DIR/data/xkb-layouts.txt" \
+    || {
+      echo "There is no keyboard layout \"$1\". Examples: us, gb, de, fr, es, br, jp."
+      return 1
+    }
+}
+valid_swap() {
+  [[ "$1" =~ ^[0-9]{1,4}$ ]] || {
+    echo "Swap is a whole number of GiB, 0 for none."
+    return 1
+  }
+}
+valid_list() { # valid_list WHAT "a,b" NAME...
+  local what="$1" list="$2" i
+  shift 2
+  for i in ${list//,/ }; do in_list "$i" "$@" || {
+    echo "There is no $what \"$i\". Available: $*"
+    return 1
+  }; done
+}
+
+# ---------- steps ----------
+BOOT_MODE='' MIN_BYTES=0 DESKTOP=yes DISK_FINGERPRINT='' DISK_TOUCHED=no DIED=no STAGE=starting
+STEP=0
+step() {
+  STEP=$((STEP + 1))
+  STAGE="$*"
+  section "$STEP. $*"
+}
+
+check_system() {
+  local c mem problems=0
+  step "Checking this system"
+  problem() {
+    if [ "$DRY_RUN" = yes ]; then warn "$1 (fine for a dry run)"; else
+      say "  ${C_RED}problem${C_OFF}  $1"
+      log "problem: $1"
+      problems=$((problems + 1))
+    fi
+  }
+  [ "$(uname -m)" = x86_64 ] || problem "this is a $(uname -m) machine; only x86_64 is supported"
+  [ "$(id -u)" -eq 0 ] || problem "not running as root; start it with sudo"
+  if ! grep -qs '^VARIANT_ID="\?installer' "${NI_OS_RELEASE:-/etc/os-release}" && [ ! -d /iso ]; then
+    problem "this is not the NixOS live ISO"
+  fi
+  for c in lsblk findmnt sfdisk wipefs blkid blockdev udevadm mkfs.vfat mkfs.ext4 mkfs.btrfs mkswap cryptsetup \
+    nixos-generate-config nixos-install nixos-enter mkpasswd curl nix; do
+    command -v "$c" >/dev/null 2>&1 || problem "the command $c is missing"
+  done
+
+  if [ -n "${NI_BOOT_MODE:-}" ]; then
+    in_list "$NI_BOOT_MODE" uefi bios || die "NI_BOOT_MODE is uefi or bios, not \"$NI_BOOT_MODE\""
+    BOOT_MODE="$NI_BOOT_MODE"
+  elif [ -d "$SYSFS/firmware/efi/efivars" ]; then BOOT_MODE=uefi; else BOOT_MODE=bios; fi
+  ok "started in $([ "$BOOT_MODE" = uefi ] && echo UEFI || echo 'legacy BIOS') mode"
+
+  mem="$(memory_mib)"
+  if [ "$mem" -lt 3500 ]; then warn "only $mem MiB of memory; 4 GiB or more is recommended to install"; else ok "$((mem / 1024)) GiB of memory"; fi
+
+  if curl -fsS --retry 2 --max-time 15 -o /dev/null "${NI_CACHE_URL:-https://cache.nixos.org}/nix-cache-info" 2>>"$LOG_FILE"; then
+    ok "connected to the internet"
+  else
+    problem "cache.nixos.org cannot be reached. Connect first: \"nmtui\" sets up Wi-Fi"
+  fi
+  [ "$problems" -eq 0 ] || die "this system is not ready to install from. Nothing was changed."
+}
+
+ask_profile() {
+  step "What to install"
+  choose PROFILE "Profile:" desktop \
+    "minimal|base system for servers and tinkering, no desktop" \
+    "desktop|the niri + iNiR desktop with the essentials" \
+    "workstation|the desktop plus applications you choose next"
+  case "$PROFILE" in minimal)
+    DESKTOP=no
+    MIN_BYTES=$((12 * GIB))
+    ;;
+  *)
+    DESKTOP=yes
+    MIN_BYTES=$((40 * GIB))
+    ;;
   esac
-  shift
-done
-
-# ---------- output helpers ----------
-if [ -t 2 ]; then R=$'\e[31m'; G=$'\e[32m'; Y=$'\e[33m'; B=$'\e[1m'; N=$'\e[0m'; else R=; G=; Y=; B=; N=; fi
-: > "$LOG_TMP" 2>/dev/null || LOG_TMP=/dev/null
-log()  { printf '%s\n' "$*" >>"$LOG_TMP"; }
-info() { printf '%s==>%s %s\n' "$G" "$N" "$*" >&2; log "==> $*"; }
-warn() { printf '%sWARN:%s %s\n' "$Y" "$N" "$*" >&2; log "WARN: $*"; }
-die()  { printf '%sERROR:%s %s\n' "$R" "$N" "$*" >&2; log "ERROR: $*"; exit 1; }
-run()  {
-  log "+ $*"
-  if [ "$DRY_RUN" = yes ]; then printf '  [dry-run] %s\n' "$*" >&2; return 0; fi
-  "$@" >>"$LOG_TMP" 2>&1 || die "command failed: $* (see $LOG_TMP)"
-}
-
-try_run() { # like run, but failure is fine (cleanup steps)
-  log "+ $* (failure ok)"
-  if [ "$DRY_RUN" = yes ]; then printf '  [dry-run] %s\n' "$*" >&2; return 0; fi
-  "$@" >>"$LOG_TMP" 2>&1 || true
-}
-
-# Prompts read from the terminal so the script works when piped from curl.
-TTY=/dev/tty
-have_tty() { [ -r "$TTY" ] && [ -w "$TTY" ] && { : <"$TTY"; } 2>/dev/null; }
-ask() { # ask VAR "Prompt" default
-  local __var="$1" __prompt="$2" __def="${3:-}" __ans=""
-  if [ -n "${!__var:-}" ]; then return 0; fi
-  if [ "$ASSUME_DEFAULTS" = yes ] && [ -n "$__def" ]; then printf -v "$__var" '%s' "$__def"; return 0; fi
-  have_tty || die "no terminal for prompt '$__prompt'; pass it as a flag or NI_* env var"
-  printf '%s%s%s%s: ' "$B" "$__prompt" "$N" "${__def:+ [$__def]}" >"$TTY"
-  IFS= read -r __ans <"$TTY" || true
-  printf -v "$__var" '%s' "${__ans:-$__def}"
-}
-ask_secret() { # ask_secret VAR "Prompt"
-  local __var="$1" __prompt="$2" a="" b=""
-  if [ -n "${!__var:-}" ]; then return 0; fi
-  have_tty || die "no terminal for '$__prompt'; pass it as a flag or NI_* env var"
-  while :; do
-    printf '%s: ' "$__prompt" >"$TTY"; IFS= read -rs a <"$TTY" || true; printf '\n' >"$TTY"
-    printf 'Repeat: ' >"$TTY"; IFS= read -rs b <"$TTY" || true; printf '\n' >"$TTY"
-    if [ -z "$a" ]; then printf 'Empty, try again.\n' >"$TTY"; continue; fi
-    if [ "$a" = "$b" ]; then break; fi
-    printf 'Did not match, try again.\n' >"$TTY"
+  in_list "$TERMINAL" ghostty alacritty foot || die "--terminal is ghostty, alacritty or foot"
+  local v
+  for v in ${GPU//,/ }; do
+    in_list "$v" nvidia amd intel || [ "$GPU" = auto ] || die "--gpu is auto, or a list of nvidia, amd and intel"
   done
-  printf -v "$__var" '%s' "$a"
-}
-yesno() { case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in y|yes|true|1|on) echo yes ;; *) echo no ;; esac; }
 
-# ---------- preflight ----------
-preflight() {
-  info "r3dg0d nixos-installer $VERSION"
-  local fatal=no
-  if [ "$(id -u)" -ne 0 ]; then warn "not running as root"; fatal=yes; fi
-  if ! grep -qs '^ID=nixos' /etc/os-release; then warn "this does not look like NixOS"; fatal=yes
-  elif [ ! -e /etc/NIXOS_LUSTRATE ] && ! grep -qs 'VARIANT_ID=installer' /etc/os-release && [ ! -d /iso ]; then
-    warn "could not confirm this is the NixOS live ISO (continuing)"
+  if [ "$OPTIONAL" = no ]; then APPS='' TOOLS=''; fi
+  local -a apps tools
+  mapfile -t apps < <(json_names categories)
+  mapfile -t tools < <(json_names personal-tools)
+  if [ "$PROFILE" = workstation ] && [ "$OPTIONAL" = yes ] && [ -z "$APPS" ]; then
+    local a
+    say "  Application groups:"
+    for a in "${apps[@]}"; do printf '    %-14s %s\n' "$a" "$(app_description "$a")" >&2; done
+    check_apps() { [ "$1" = none ] || valid_list "application group" "$1" "${apps[@]}"; }
+    ask APPS "Groups, separated by commas, or none" "development,creative,communication,productivity" check_apps
   fi
-  for c in lsblk parted wipefs mkfs.vfat mkfs.ext4 nixos-generate-config nixos-install curl git; do
-    command -v "$c" >/dev/null 2>&1 || { warn "missing command: $c"; fatal=yes; }
-  done
-  if curl -fsS --max-time 10 -o /dev/null https://cache.nixos.org/nix-cache-info; then info "network: ok"
-  else warn "no network (cache.nixos.org unreachable)"; fatal=yes; fi
-  if [ -n "${NI_BOOT_MODE:-}" ]; then BOOT_MODE="$NI_BOOT_MODE"; warn "boot mode forced to $BOOT_MODE via NI_BOOT_MODE"
-  elif [ -d /sys/firmware/efi/efivars ]; then BOOT_MODE=uefi; else BOOT_MODE=bios; fi
-  info "boot mode: $BOOT_MODE"
-  if [ "$fatal" = yes ]; then
-    if [ "$DRY_RUN" = yes ]; then warn "preflight failed; continuing only because this is --dry-run"
-    else die "preflight failed (run as root from the NixOS live ISO with network)"; fi
+  [ "$APPS" != none ] || APPS=''
+  [ "$TOOLS" != none ] || TOOLS=''
+  local why
+  why="$(valid_list "application group" "$APPS" "${apps[@]}")" || die "$why"
+  why="$(valid_list tool "$TOOLS" "${tools[@]}")" || die "$why"
+  if [ "$DESKTOP" = no ] && [ -n "$APPS" ]; then die "application groups need a desktop; use --profile workstation"; fi
+  local size=$((MIN_BYTES / GIB)) i
+  for i in ${APPS//,/ }; do size=$((size + 5)); done
+  MIN_BYTES=$((size * GIB))
+}
+
+ask_disk() {
+  step "Disk"
+  pick_disk "$MIN_BYTES"
+  choose FS "Filesystem:" ext4 \
+    "ext4|simple and proven" \
+    "btrfs|compression and snapshots"
+  ask_yes_no LUKS "Encrypt it? You type a passphrase at every start" no
+  if [ "$LUKS" = yes ] && [ "$DRY_RUN" = no ]; then
+    [ -z "$LUKS_PASSWORD" ] || [ "${#LUKS_PASSWORD}" -ge 8 ] || die "the encryption passphrase needs at least 8 characters"
+  fi
+  ask SWAP_GB "Swap partition in GiB (0 is fine: memory is compressed instead)" 0 valid_swap
+  SWAP_GB=$((10#$SWAP_GB))
+  [ $((MIN_BYTES + SWAP_GB * GIB)) -le "$(disk_bytes "$DISK")" ] \
+    || die "$DISK is too small for $SWAP_GB GiB of swap next to the system"
+  plan_partitions
+  GRUB_DEVICE="$(stable_disk_path "$DISK")"
+}
+
+ask_computer() {
+  step "Keyboard, language and time"
+  # Before any password, so that it is typed on the layout it will be used on.
+  ask KEYMAP "Keyboard layout (us, gb, de, fr, ...)" us valid_keymap
+  if [ -n "$KEY_VARIANT" ]; then
+    grep -qxF -- "$KEYMAP $KEY_VARIANT" "$SOURCE_DIR/data/xkb-variants.txt" \
+      || die "the layout $KEYMAP has no variant \"$KEY_VARIANT\""
+  fi
+  load_console_keymap
+  ask LOCALE "Language and formats" en_US.UTF-8 valid_locale
+  ask TIMEZONE "Timezone, such as Europe/Berlin" UTC valid_timezone
+  ask HOST_NAME "Name for this computer" nixos valid_hostname
+}
+
+load_console_keymap() {
+  local map console
+  [ "$DRY_RUN" = no ] && [ "$KEYMAP$KEY_VARIANT" != us ] || return 0
+  case "$KEYMAP" in gb) map=uk ;; br) map=br-abnt2 ;; latam) map=la-latin1 ;; jp) map=jp106 ;; *) map="$KEYMAP" ;; esac
+  console="$(text_console)"
+  if [ -n "$console" ] && [ -z "$KEY_VARIANT" ] && loadkeys -C "$console" "$map" >>"$LOG_FILE" 2>&1; then
+    info "The keyboard is now $KEYMAP."
+  else
+    warn "this terminal keeps its keyboard layout, but you will log in with $KEYMAP${KEY_VARIANT:+ ($KEY_VARIANT)}. Choose a password you can type on both."
   fi
 }
 
-# ---------- choices ----------
-gather() {
-  if [ -z "$DISK" ]; then
-    printf '\nAvailable disks:\n' >&2
-    lsblk -dpno NAME,SIZE,MODEL,TYPE 2>/dev/null | awk '$NF=="disk"||$NF=="loop"' >&2 || true
-    printf '\n' >&2
+ask_user() {
+  step "Your account"
+  ask USER_NAME "Login name" "" valid_username
+  if [ "$DRY_RUN" = yes ]; then
+    info "A dry run needs no password."
+    return 0
   fi
-  ask DISK "Target disk (WILL BE WIPED)"
-  [ -b "$DISK" ] || die "$DISK is not a block device"
-  ask HOSTNAME_ "Hostname" "nixos"
-  ask USERNAME "Username"
-  [[ "$USERNAME" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "invalid username: $USERNAME"
-  [[ "$HOSTNAME_" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ]] || die "invalid hostname: $HOSTNAME_"
-  if [ -z "$PASSWORD_HASH" ]; then ask_secret PASSWORD "Password for $USERNAME"; fi
-  ask TIMEZONE "Timezone" "UTC"
-  ask LOCALE "Locale" "en_US.UTF-8"
-  ask KEYMAP "Keyboard layout" "us"
-  ask SWAP_GB "Swap size in GiB (0 = none)" "0"
-  [[ "$SWAP_GB" =~ ^[0-9]+$ ]] || die "swap must be a whole number of GiB"
-  ask LUKS "Encrypt root with LUKS? (yes/no)" "no"; LUKS="$(yesno "$LUKS")"
-  if [ "$LUKS" = yes ] && [ "$DRY_RUN" = no ]; then ask_secret LUKS_PASSWORD "LUKS passphrase"; fi
-  ask FS "Filesystem (ext4/btrfs)" "ext4"
-  case "$FS" in ext4|btrfs) ;; *) die "filesystem must be ext4 or btrfs" ;; esac
-  RICE="$(yesno "$RICE")"
-  if [ -z "$TERMINAL" ]; then if [ "$RICE" = yes ]; then TERMINAL=ghostty; else TERMINAL=alacritty; fi; fi
-  case "$TERMINAL" in ghostty|foot|alacritty) ;; *) die "terminal must be ghostty, alacritty or foot" ;; esac
-  CLONE_REPOS="$(yesno "$CLONE_REPOS")"; BUILD_REPOS="$(yesno "$BUILD_REPOS")"; SYSTEM_REPOS="$(yesno "$SYSTEM_REPOS")"
-  [ "$CLONE_REPOS" = yes ] || BUILD_REPOS=no
+  if [ -n "$PASSWORD_HASH" ]; then
+    [[ "$PASSWORD_HASH" =~ ^\$(y|gy|7|2b|6|5)\$[^:[:space:]]+$ ]] || die "the password hash is not one that mkpasswd makes"
+    SECRETS+=("$PASSWORD_HASH")
+  else
+    ask_secret PASSWORD "Password for $USER_NAME" 1
+    PASSWORD_HASH="$(printf '%s' "$PASSWORD" | mkpasswd -m yescrypt --stdin 2>>"$LOG_FILE")" || PASSWORD_HASH=''
+    [[ "$PASSWORD_HASH" = \$y\$* ]] || die "mkpasswd could not hash the password"
+    SECRETS+=("$PASSWORD_HASH")
+  fi
+  [ "$LUKS" = no ] || ask_secret LUKS_PASSWORD "Disk encryption passphrase" 8
 }
 
-partname() { case "$1" in *[0-9]) printf '%sp%s' "$1" "$2" ;; *) printf '%s%s' "$1" "$2" ;; esac; }
-
-plan_layout() {
-  local n=1
-  if [ "$BOOT_MODE" = uefi ]; then P_ESP="$(partname "$DISK" $n)"; n=$((n+1)); P_BIOS=""; P_BOOT=""
-  else P_BIOS="$(partname "$DISK" $n)"; n=$((n+1)); P_BOOT="$(partname "$DISK" $n)"; n=$((n+1)); P_ESP=""; fi
-  if [ "$SWAP_GB" -gt 0 ]; then P_SWAP="$(partname "$DISK" $n)"; n=$((n+1)); else P_SWAP=""; fi
-  P_ROOT="$(partname "$DISK" $n)"
-  ROOT_DEV="$P_ROOT"; [ "$LUKS" = yes ] && ROOT_DEV=/dev/mapper/cryptroot
-  return 0
+show_summary() {
+  local w
+  step "Summary"
+  say "    profile   $PROFILE$([ -z "$APPS" ] || echo " with ${APPS//,/, }")"
+  [ -z "$TOOLS" ] || say "    tools     ${TOOLS//,/, }"
+  if [ "$DESKTOP" = yes ]; then
+    say "    desktop   niri, iNiR, NiriCapture, SDDM, $TERMINAL, Firefox"
+    say "    graphics  $(graphics_summary)"
+    [ -z "$GPU_NOTE" ] || warn "$GPU_NOTE"
+    if virtual_gpu_has_no_3d; then
+      warn "this virtual machine's GPU has no 3D acceleration, and niri cannot start without it: you would log in to a black screen. Turn it on first (in virt-manager: video Virtio with 3D acceleration, display Spice with OpenGL)"
+    fi
+  fi
+  say "    computer  $HOST_NAME, NixOS $RELEASE"
+  say "    user      $USER_NAME, may use sudo"
+  say "    language  $LOCALE, keyboard $KEYMAP${KEY_VARIANT:+ ($KEY_VARIANT)}, timezone $TIMEZONE"
+  [ "$CLONE_REPOS" != yes ] || say "    source    ${REPOS:-all public repositories} of $GH_USER in ~/src"
+  say ""
+  say "  ${C_BOLD}Disk${C_OFF}"
+  show_disk "$DISK"
+  while read -r w; do [ -z "$w" ] || warn "$w"; done < <(disk_contents_warning "$DISK")
+  say ""
+  say "  ${C_BOLD}New layout${C_OFF}, started by $([ "$BOOT_MODE" = uefi ] && echo systemd-boot || echo "GRUB on $GRUB_DEVICE")"
+  show_partition_plan
 }
 
-print_plan() {
-  cat >&2 <<PLAN
-
-${B}Install plan${N}
-  disk        $DISK  ($(lsblk -dno SIZE "$DISK" 2>/dev/null || echo '?'))
-  boot        $BOOT_MODE ($( [ "$BOOT_MODE" = uefi ] && echo systemd-boot || echo GRUB ))
-  partitions  ${P_ESP:+ESP 1GiB vfat=$P_ESP  }${P_BIOS:+bios_grub 1MiB=$P_BIOS  /boot 1GiB ext4=$P_BOOT  }${P_SWAP:+swap ${SWAP_GB}GiB=$P_SWAP  }root=$P_ROOT
-  root fs     $FS$( [ "$FS" = btrfs ] && echo ' (subvolumes @ @home @nix, zstd)')$( [ "$LUKS" = yes ] && echo ' on LUKS2 (cryptroot)')
-  hostname    $HOSTNAME_
-  user        $USERNAME (wheel, NetworkManager)
-  locale      $LOCALE   timezone $TIMEZONE   keymap $KEYMAP
-  desktop     niri + SDDM (Wayland), PipeWire, $TERMINAL, fuzzel, waybar, mako, xwayland-satellite
-  repos       $( [ "$CLONE_REPOS" = yes ] && echo "clone ${REPOS:-all public non-fork repos of $GH_USER} -> /home/$USERNAME/src" || echo none)
-  rice        $( [ "$RICE" = yes ] && echo "deep-space from r3dg0d/dotfiles (configs in ~/.config, SDDM theme)" || echo no)
-  system pkgs $( [ "$SYSTEM_REPOS" = yes ] && echo 'first boot: post-install.sh builds repos into environment.systemPackages' || echo no)
-  user pkgs   $( [ "$BUILD_REPOS" = yes ] && echo 'first boot: install flake packages into the user profile' || echo no)
-PLAN
+prepare_config() {
+  step "Preparing the configuration"
+  STAGING="$WORK/nixos"
+  # Not known before the disk is partitioned.
+  ROOT_UUID=00000000-0000-0000-0000-000000000000
+  SWAP_UUID="$ROOT_UUID" SWAP_PARTUUID="$ROOT_UUID"
+  write_config "$STAGING"
+  if command -v nix >/dev/null 2>&1; then
+    info "Downloading the definitions and checking the whole system. This takes a few minutes."
+    check_config "$STAGING"
+    ok "the system evaluates and its sources can be reached"
+  else
+    warn "Nix is not available here, so the configuration was not evaluated"
+  fi
 }
 
 confirm_wipe() {
-  printf '\n%s%s!!! WARNING: EVERYTHING ON %s WILL BE DESTROYED !!!%s\n' "$R" "$B" "$DISK" "$N" >&2
-  lsblk -po NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT "$DISK" >&2 || true
+  local typed=''
+  say ""
+  say "  ${C_RED}${C_BOLD}Everything on $DISK will be erased.${C_OFF}"
+  say "  $(disk_model "$DISK"), $(human_size "$(disk_bytes "$DISK")"), serial $(disk_field "$DISK" SERIAL)"
+  DISK_FINGERPRINT="$(disk_fingerprint "$DISK")"
   if [ -n "$CONFIRM_WIPE" ]; then
-    [ "$CONFIRM_WIPE" = "$DISK" ] || die "--confirm-wipe ($CONFIRM_WIPE) does not match --disk ($DISK)"
-    warn "wipe confirmed non-interactively for $DISK"; return 0
+    [ "$(readlink -f -- "$CONFIRM_WIPE")" = "$DISK" ] || die "--confirm-wipe $CONFIRM_WIPE is not the chosen disk $DISK. Nothing was changed."
+    info "Confirmed with --confirm-wipe."
+    return 0
   fi
-  have_tty || die "need a terminal to confirm the wipe (or pass --confirm-wipe $DISK)"
-  local typed=""
-  printf '%sType the disk name (%s) to wipe it, anything else aborts:%s ' "$B" "$DISK" "$N" >"$TTY"
-  IFS= read -r typed <"$TTY" || true
-  [ "$typed" = "$DISK" ] || die "confirmation did not match; nothing was changed"
+  read_line typed "Type $DISK to erase it, anything else to stop:"
+  [ "$typed" = "$DISK" ] || die "not confirmed. Nothing was changed."
 }
 
-# ---------- GitHub repos ----------
-list_repos() { # prints repo names, one per line
-  if [ -n "$REPOS" ]; then printf '%s\n' "$REPOS" | tr ',' '\n' | sed '/^$/d'; return 0; fi
-  local page=1 body names
-  while :; do
-    body="$(curl -fsSL --max-time 30 -H 'Accept: application/vnd.github+json' \
-      "https://api.github.com/users/${GH_USER}/repos?type=owner&per_page=100&page=${page}")" \
-      || { warn "GitHub API request failed (page $page); rate limited? Use --repos a,b,c"; return 0; }
-    if command -v jq >/dev/null 2>&1; then
-      names="$(printf '%s' "$body" | jq -r '.[] | select(.fork == false and .private == false) | .name')"
-    else
-      # GitHub pretty-prints JSON: repo-level keys are indented by 4 spaces.
-      names="$(printf '%s\n' "$body" | awk '
-        /^    "name": /    { n=$0; sub(/^[^:]*: "/,"",n); sub(/",?$/,"",n) }
-        /^    "private": / { p=($0 ~ /true/) }
-        /^    "fork": /    { if ($0 ~ /false/ && !p && n!="") print n; n="" }')"
-    fi
-    [ -n "$names" ] || break
-    printf '%s\n' "$names"
-    [ "$(printf '%s\n' "$names" | wc -l)" -lt 100 ] && break
-    page=$((page+1))
-  done
-}
-
-clone_repos() {
-  local dest="/mnt/home/$USERNAME/src" ok=0 bad=0 r
-  run mkdir -p "$dest"
-  mapfile -t REPO_LIST < <(list_repos)
-  info "repos to clone: ${#REPO_LIST[@]}"
-  for r in "${REPO_LIST[@]}"; do
-    [[ "$r" =~ ^[A-Za-z0-9._-]+$ ]] || { warn "skipping odd repo name: $r"; continue; }
-    if [ "$DRY_RUN" = yes ]; then printf '  [dry-run] git clone https://github.com/%s/%s %s/%s\n' "$GH_USER" "$r" "$dest" "$r" >&2; ok=$((ok+1)); continue; fi
-    if [ -d "$dest/$r/.git" ]; then ok=$((ok+1)); continue; fi
-    if git clone --quiet "https://github.com/${GH_USER}/${r}.git" "$dest/$r" >>"$LOG_TMP" 2>&1; then
-      ok=$((ok+1)); log "cloned $r"
-    else bad=$((bad+1)); warn "clone failed: $r (continuing)"; fi
-  done
-  REPO_SUMMARY="$( [ "$DRY_RUN" = yes ] && echo "would clone $ok" || echo "cloned $ok, failed $bad")"
-}
-
-write_repo_installer() { # first-boot script that installs flake packages into the user profile
-  local f="/mnt/home/$USERNAME/src/install-repos.sh"
-  [ "$DRY_RUN" = yes ] && { printf '  [dry-run] write %s\n' "$f" >&2; return 0; }
-  cat >"$f" <<'SCRIPT'
-#!/usr/bin/env bash
-# Installs the default package of every repo in ~/src that has a flake.nix.
-# Safe to re-run; a failing repo is logged and skipped. Log: ~/src/install-repos.log
-set -uo pipefail
-src="$(cd "$(dirname "$0")" && pwd)"
-logf="$src/install-repos.log"
-state="${XDG_STATE_HOME:-$HOME/.local/state}/r3dg0d-install-repos"   # one file per installed repo (git rev)
-mkdir -p "$state"
-sys="$(nix eval --impure --raw --expr builtins.currentSystem 2>/dev/null || echo x86_64-linux)"
-ok=0; bad=0; skip=0
-echo "=== $(date -Is) install-repos ($sys)" >>"$logf"
-for d in "$src"/*/; do
-  d="${d%/}"; name="$(basename "$d")"
-  [ -f "$d/flake.nix" ] || { echo "skip $name: no flake.nix" >>"$logf"; skip=$((skip+1)); continue; }
-  if ! nix eval "path:$d#packages.$sys" --apply builtins.attrNames >/dev/null 2>>"$logf"; then
-    echo "skip $name: flake has no packages.$sys" >>"$logf"; skip=$((skip+1)); continue
-  fi
-  rev="$(git -C "$d" rev-parse HEAD 2>/dev/null || echo unknown)"
-  if [ "$(cat "$state/$name" 2>/dev/null)" = "$rev" ]; then echo "ok $name (already installed at $rev)" >>"$logf"; ok=$((ok+1)); continue; fi
-  echo "installing $name ..." | tee -a "$logf"
-  if nix profile install "path:$d" >>"$logf" 2>&1; then ok=$((ok+1)); echo "ok $name" >>"$logf"; printf '%s\n' "$rev" >"$state/$name"
-  else bad=$((bad+1)); echo "FAILED $name" | tee -a "$logf"; fi
-done
-echo "done: installed $ok, failed $bad, skipped $skip" | tee -a "$logf"
-exit 0
-SCRIPT
-  chmod 755 "$f"
-}
-
-# ---------- disk ----------
-partition_and_mount() {
-  info "partitioning $DISK"
-  try_run swapoff -a
-  if mountpoint -q /mnt 2>/dev/null; then run umount -R /mnt; fi
-  [ -e /dev/mapper/cryptroot ] && try_run cryptsetup close cryptroot
-  run wipefs -af "$DISK"
-  run parted -s "$DISK" mklabel gpt
-  local start=1
-  if [ "$BOOT_MODE" = uefi ]; then
-    run parted -s "$DISK" mkpart ESP fat32 1MiB 1025MiB
-    run parted -s "$DISK" set 1 esp on
-    start=1025
-  else
-    run parted -s "$DISK" mkpart biosboot 1MiB 2MiB
-    run parted -s "$DISK" set 1 bios_grub on
-    run parted -s "$DISK" mkpart boot ext4 2MiB 1026MiB
-    start=1026
-  fi
-  if [ "$SWAP_GB" -gt 0 ]; then
-    local end=$((start + SWAP_GB * 1024))
-    run parted -s "$DISK" mkpart swap linux-swap "${start}MiB" "${end}MiB"
-    start=$end
-  fi
-  run parted -s "$DISK" mkpart root "${start}MiB" 100%
-  run partprobe "$DISK"
-  run udevadm settle
-
-  if [ "$LUKS" = yes ]; then
-    info "setting up LUKS2 on $P_ROOT"
-    if [ "$DRY_RUN" = no ]; then
-      printf '%s' "$LUKS_PASSWORD" | cryptsetup luksFormat --type luks2 --batch-mode --key-file - "$P_ROOT" >>"$LOG_TMP" 2>&1 || die "luksFormat failed"
-      printf '%s' "$LUKS_PASSWORD" | cryptsetup open --key-file - "$P_ROOT" cryptroot >>"$LOG_TMP" 2>&1 || die "cryptsetup open failed"
-    else printf '  [dry-run] cryptsetup luksFormat + open %s as cryptroot\n' "$P_ROOT" >&2; fi
+install_system() {
+  local etc="$MNT/etc/nixos"
+  step "Installing"
+  prepare_disk
+  if [ "$DRY_RUN" = yes ]; then
+    would "nixos-generate-config --root $MNT, and the configuration shown below in $etc"
+    would "nixos-install --root $MNT --flake $etc#$HOST_NAME --no-root-passwd"
+    would "set the password of $USER_NAME (as a hash, on stdin)"
+    return 0
   fi
 
-  info "formatting"
-  [ -n "$P_ESP" ] && run mkfs.vfat -F 32 -n BOOT "$P_ESP"
-  [ -n "$P_BOOT" ] && run mkfs.ext4 -F -L boot "$P_BOOT"
-  [ -n "$P_SWAP" ] && [ "$LUKS" = no ] && run mkswap -L swap "$P_SWAP"
-  if [ "$FS" = ext4 ]; then
-    run mkfs.ext4 -F -L nixos "$ROOT_DEV"
-    run udevadm settle
-    run mount -t ext4 "$ROOT_DEV" /mnt
-  else
-    run mkfs.btrfs -f -L nixos "$ROOT_DEV"
-    run udevadm settle
-    run mount -t btrfs "$ROOT_DEV" /mnt
-    run btrfs subvolume create /mnt/@
-    run btrfs subvolume create /mnt/@home
-    run btrfs subvolume create /mnt/@nix
-    run umount /mnt
-    run mount -t btrfs -o subvol=@,compress=zstd,noatime "$ROOT_DEV" /mnt
-    run mkdir -p /mnt/home /mnt/nix
-    run mount -t btrfs -o subvol=@home,compress=zstd,noatime "$ROOT_DEV" /mnt/home
-    run mount -t btrfs -o subvol=@nix,compress=zstd,noatime "$ROOT_DEV" /mnt/nix
-  fi
-  run mkdir -p /mnt/boot
-  if [ -n "$P_ESP" ]; then run mount -t vfat -o umask=0077 "$P_ESP" /mnt/boot; else run mount -t ext4 "$P_BOOT" /mnt/boot; fi
-  [ -n "$P_SWAP" ] && [ "$LUKS" = no ] && run swapon "$P_SWAP"
-  return 0
-}
-
-# ---------- configuration ----------
-nix_str() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g')"; }
-
-write_config() {
-  local cfg="/mnt/etc/nixos/configuration.nix" sv
-  sv="$(nixos-version 2>/dev/null | cut -d. -f1-2 || true)"; [[ "$sv" =~ ^[0-9]{2}\.[0-9]{2}$ ]] || sv="25.05"
-  local boot luks="" swap="" btrfsopts="" build=""
-  if [ "$BOOT_MODE" = uefi ]; then
-    boot='  boot.loader.systemd-boot.enable = true;
-  boot.loader.systemd-boot.configurationLimit = 10;
-  boot.loader.efi.canTouchEfiVariables = true;'
-  else
-    boot="  boot.loader.grub.enable = true;
-  boot.loader.grub.device = $(nix_str "$DISK");"
-  fi
-  if [ "$LUKS" = yes ]; then
-    local uuid=DRY-RUN-UUID
-    if [ "$DRY_RUN" = no ]; then uuid="$(blkid -s UUID -o value "$P_ROOT")"; fi
-    luks="  boot.initrd.luks.devices.cryptroot.device = \"/dev/disk/by-uuid/$uuid\";"
-  fi
+  info "Describing this machine's hardware"
+  ROOT_UUID="$(blkid -s UUID -o value "$P_ROOT")"
+  [ -n "$ROOT_UUID" ] || die "$P_ROOT has no UUID"
   if [ -n "$P_SWAP" ]; then
-    if [ "$LUKS" = yes ]; then
-      local partuuid=DRY-RUN-PARTUUID
-      if [ "$DRY_RUN" = no ]; then partuuid="$(blkid -s PARTUUID -o value "$P_SWAP")"; fi
-      swap="  # Swap is re-encrypted with a random key every boot (no hibernation).
-  swapDevices = [ { device = \"/dev/disk/by-partuuid/$partuuid\"; randomEncryption.enable = true; } ];"
+    SWAP_UUID="$(blkid -s UUID -o value "$P_SWAP" || true)"
+    SWAP_PARTUUID="$(blkid -s PARTUUID -o value "$P_SWAP")"
+  fi
+  write_config "$etc"
+  nixos-generate-config --root "$MNT" --show-hardware-config >"$etc/hardware-configuration.nix" 2>>"$LOG_FILE" \
+    || fail_with_log "detecting the hardware failed"
+  write_lock "$etc"
+
+  info "Installing. Most of it is downloaded; NiriCapture is compiled. This is the long part."
+  [ "$DESKTOP" = no ] || [ "$(memory_mib)" -ge 12288 ] || add_temporary_swap
+  run_nixos_install || fail_with_log "nixos-install failed"
+  set_password
+  verify_install
+}
+
+# Most of the system is thousands of downloads. Nix keeps what it has, so when
+# a server had a bad moment, going on costs little and starting over a lot.
+run_nixos_install() {
+  local wait from
+  for wait in ${NI_RETRY_WAITS:-10 30 60} end; do
+    from="$(wc -c <"$LOG_FILE")"
+    if nixos_install_once; then return 0; fi
+    [ "$wait" != end ] && tail -c "+$((from + 1))" "$LOG_FILE" | download_failed || return 1
+    warn "a download failed. Trying again in $wait seconds; what is already there is kept."
+    sleep "$wait"
+  done
+}
+
+nixos_install_once() {
+  local -a args=(--root "$MNT" --flake "$MNT/etc/nixos#$HOST_NAME" --no-root-passwd --no-channel-copy)
+  [ "$DEBUG" = no ] || args+=(--show-trace)
+  local rc=0 cores
+  # A compiler takes up to 2 GiB, and more of them than fit bring all to a halt.
+  cores=$(($(memory_mib) / 2048))
+  [ "$cores" -ge "$(nproc)" ] || args+=(--cores "$((cores > 0 ? cores : 1))")
+  log "+ nixos-install ${args[*]}"
+  # Nix draws its progress bar only on a terminal, so without one stay quiet
+  # and show a line now and then.
+  # In a process group of its own, so that stopping it also stops its children.
+  setsid nixos-install "${args[@]}" >>"$LOG_FILE" 2>&1 </dev/null &
+  INSTALL_PID=$!
+  show_progress "$INSTALL_PID"
+  wait "$INSTALL_PID" || rc=$?
+  INSTALL_PID=''
+  return "$rc"
+}
+
+show_progress() { # show_progress PID: elapsed time and size until PID ends
+  local start=$SECONDS next=0 line used
+  while kill -0 "$1" 2>/dev/null; do
+    if [ $((SECONDS - start)) -ge "$next" ]; then
+      used="$(df -B1 --output=used "$MNT/nix" 2>/dev/null | tail -n1 | tr -d ' ')"
+      [ -z "$OUR_SWAP" ] || [ "${used:-0}" -lt $((6 * GIB)) ] || used=$((used - 6 * GIB))
+      line="$(printf '%d:%02d min, %s installed' $(((SECONDS - start) / 60)) $(((SECONDS - start) % 60)) "$(human_size "${used:-0}")")"
+      if [ -t 2 ]; then
+        printf '\r    %s   ' "$line" >&2
+        next=$((next + 2))
+      else
+        say "    $line"
+        next=$((next + 60))
+      fi
+    fi
+    sleep 1
+  done
+  [ ! -t 2 ] || printf '\n' >&2
+}
+
+set_password() {
+  info "Setting the password"
+  printf '%s:%s\n' "$USER_NAME" "$PASSWORD_HASH" | nixos-enter --root "$MNT" --silent -c 'chpasswd -e' >>"$LOG_FILE" 2>&1 \
+    || fail_with_log "setting the password failed"
+  # Without this the new system could not be used at all.
+  awk -F: -v u="$USER_NAME" '$1 == u { print $2 }' "$MNT/etc/shadow" | grep -qxF -- "$PASSWORD_HASH" \
+    || die "the password did not arrive in the new system"
+}
+
+verify_install() {
+  local sys="$MNT/nix/var/nix/profiles/system" c bad=()
+  info "Checking the result"
+  [ -L "$sys" ] || bad+=("no system profile")
+  if [ "$BOOT_MODE" = uefi ]; then
+    [ -s "$MNT/boot/EFI/systemd/systemd-bootx64.efi" ] || bad+=("systemd-boot is not installed")
+    any_file "$MNT"/boot/loader/entries/nixos-*.conf || bad+=("no boot entry")
+  else
+    [ -s "$MNT/boot/grub/grub.cfg" ] || bad+=("GRUB has no configuration")
+  fi
+  grep -q "^$USER_NAME:" "$MNT/etc/passwd" || bad+=("no account $USER_NAME")
+  if [ "$DESKTOP" = yes ]; then
+    for c in niri inir niricapture niricapture-record "$TERMINAL" firefox nautilus; do
+      nixos-enter --root "$MNT" --silent -c "test -x /nix/var/nix/profiles/system/sw/bin/$c" >>"$LOG_FILE" 2>&1 || bad+=("$c is missing")
+    done
+  fi
+  [ "${#bad[@]}" -eq 0 ] || die "the installed system is incomplete: $(printf '%s; ' "${bad[@]}")"
+  ok "the system is installed and can start"
+}
+
+# Everything from here on may fail without harming the installed system.
+install_optional() {
+  local etc="$MNT/etc/nixos" list
+  OPTIONAL_FAILED=()
+  if [ "$OPTIONAL" = no ] || { [ -z "$APPS$TOOLS" ] && [ "$CLONE_REPOS" != yes ]; }; then return 0; fi
+  step "Optional software"
+  if [ "$DRY_RUN" = yes ]; then
+    [ -z "$APPS$TOOLS" ] || would "add ${APPS:+applications $APPS }${TOOLS:+tools $TOOLS }in a second pass, keeping the system if that fails"
+    [ "$CLONE_REPOS" != yes ] || would "clone ${REPOS:-all repositories} of $GH_USER to /home/$USER_NAME/src"
+    return 0
+  fi
+  if [ -n "$APPS$TOOLS" ]; then
+    cp "$etc/apps.json" "$WORK/apps.json"
+    json_list() {
+      list="${1//,/\", \"}"
+      [ -z "$list" ] || printf '"%s"' "$list"
+    }
+    printf '{ "categories": [%s], "tools": [%s] }\n' "$(json_list "$APPS")" "$(json_list "$TOOLS")" >"$etc/apps.json"
+    info "Installing ${APPS:+$APPS }$TOOLS"
+    if run_nixos_install; then
+      ok "optional applications installed"
+    else
+      cp "$WORK/apps.json" "$etc/apps.json"
+      # The first pass is still complete; make it the one that starts.
+      run_nixos_install || die "the boot menu could not be put back after an optional application failed"
+      warn "the optional applications could not be installed; the system is fine without them"
+      OPTIONAL_FAILED+=("applications: sudo nixos-apps add ${APPS//,/ } ${TOOLS//,/ }")
     fi
   fi
-  if [ "$FS" = btrfs ]; then
-    btrfsopts='  fileSystems."/".options = [ "compress=zstd" "noatime" ];
-  fileSystems."/home".options = [ "compress=zstd" "noatime" ];
-  fileSystems."/nix".options = [ "compress=zstd" "noatime" ];
-  services.btrfs.autoScrub.enable = true;'
+  if [ "$CLONE_REPOS" = yes ]; then
+    # shellcheck disable=SC2086 # one word per repository
+    clone_repos "$GH_USER" "$MNT/home/$USER_NAME/src" ${REPOS//,/ } || OPTIONAL_FAILED+=("some repositories: sudo nixos-apps clone")
+    # By name, inside the new system, which knows the user's IDs.
+    nixos-enter --root "$MNT" --silent -c "chown -R $USER_NAME: /home/$USER_NAME/src" >>"$LOG_FILE" 2>&1 \
+      || warn "could not hand ~/src to $USER_NAME"
   fi
-  local sysrepos=""
-  if [ "$SYSTEM_REPOS" = yes ]; then
-    local pargs="--github-user $GH_USER --user $USERNAME"
-    [ "$RICE" = yes ] || pargs="$pargs --no-dotfiles"
-    [ -n "$REPOS" ] && pargs="$pargs --repos $REPOS"
-    sysrepos="  # First boot: build ${GH_USER}'s repos and add them system-wide (runs once; re-run
-  # /etc/nixos/r3dg0d-post-install.sh by hand to update). Log: /var/log/r3dg0d-post-install.log
-  systemd.services.r3dg0d-post-install = {
-    description = \"Build repos into environment.systemPackages (r3dg0d nixos-installer)\";
-    wantedBy = [ \"multi-user.target\" ];
-    wants = [ \"network-online.target\" ];
-    after = [ \"network-online.target\" \"nix-daemon.service\" ];
-    path = with pkgs; [ nix git curl coreutils gnused gnugrep gawk findutils bash config.system.build.nixos-rebuild ];
-    environment.NIX_PATH = lib.concatStringsSep \":\" config.nix.nixPath;
-    unitConfig.ConditionPathExists = \"!/var/lib/r3dg0d-installer/system-repos-done\";
-    restartIfChanged = false;
-    serviceConfig = {
-      Type = \"oneshot\";
-      StateDirectory = \"r3dg0d-installer\";
-      TimeoutStartSec = \"infinity\";
-      ExecStart = \"\${pkgs.bash}/bin/bash /etc/nixos/r3dg0d-post-install.sh $pargs\";
-      ExecStartPost = \"\${pkgs.coreutils}/bin/touch /var/lib/r3dg0d-installer/system-repos-done\";
-    };
-  };"
-  fi
-  if [ "$BUILD_REPOS" = yes ]; then
-    build="  # First boot: install flake packages from ~/src into the user's profile (runs once).
-  systemd.services.r3dg0d-install-repos = {
-    description = \"Install flake packages from ~/src (r3dg0d nixos-installer)\";
-    wantedBy = [ \"multi-user.target\" ];
-    wants = [ \"network-online.target\" ];
-    after = [ \"network-online.target\" \"nix-daemon.service\" ];
-    path = [ pkgs.nix pkgs.git pkgs.coreutils pkgs.gnugrep pkgs.bash ];
-    unitConfig.ConditionPathExists = \"!/var/lib/r3dg0d-installer/repos-done\";
-    serviceConfig = {
-      Type = \"oneshot\";
-      User = $(nix_str "$USERNAME");
-      StateDirectory = \"r3dg0d-installer\";
-      TimeoutStartSec = \"6h\";
-      ExecStart = \"\${pkgs.bash}/bin/bash /home/$USERNAME/src/install-repos.sh\";
-      ExecStartPost = \"\${pkgs.coreutils}/bin/touch /var/lib/r3dg0d-installer/repos-done\";
-    };
-  };"
-  fi
-
-  [ "$DRY_RUN" = yes ] && cfg="/tmp/r3dg0d-installer-configuration.nix"
-  mkdir -p "$(dirname "$cfg")"
-  cat >"$cfg" <<NIX
-# Generated by r3dg0d/nixos-installer $VERSION — edit freely, then: sudo nixos-rebuild switch
-{ config, lib, pkgs, ... }:
-
-{
-  imports = [ ./hardware-configuration.nix$( [ "$RICE" = yes ] && echo " ./r3dg0d-rice.nix") ];
-
-$boot
-$luks
-  boot.kernelPackages = pkgs.linuxPackages_latest;
-
-  networking.hostName = $(nix_str "$HOSTNAME_");
-  networking.networkmanager.enable = true;
-
-  time.timeZone = $(nix_str "$TIMEZONE");
-  i18n.defaultLocale = $(nix_str "$LOCALE");
-  console.keyMap = $(nix_str "$KEYMAP");
-  services.xserver.xkb.layout = $(nix_str "$KEYMAP");
-
-  hardware.enableRedistributableFirmware = true;
-  hardware.graphics.enable = true;
-  hardware.bluetooth.enable = true;
-
-$swap
-$btrfsopts
-
-  # Desktop: niri (scrollable-tiling Wayland compositor) started from SDDM.
-  programs.niri.enable = true;
-  services.displayManager.sddm.enable = true;
-  services.displayManager.sddm.wayland.enable = true;
-  services.displayManager.defaultSession = "niri";
-  xdg.portal.enable = true;
-  xdg.portal.extraPortals = [ pkgs.xdg-desktop-portal-gtk ];
-  security.polkit.enable = true;
-  services.gnome.gnome-keyring.enable = true;
-  fonts.packages = with pkgs; [ noto-fonts noto-fonts-color-emoji dejavu_fonts ];
-
-  # Audio
-  security.rtkit.enable = true;
-  services.pulseaudio.enable = false;
-  services.pipewire = {
-    enable = true;
-    alsa.enable = true;
-    alsa.support32Bit = true;
-    pulse.enable = true;
-    jack.enable = true;
-  };
-
-  users.users.$(nix_str "$USERNAME") = {
-    isNormalUser = true;
-    uid = 1000;
-    description = $(nix_str "$USERNAME");
-    extraGroups = [ "wheel" "networkmanager" "video" "audio" "input" ];
-    hashedPasswordFile = "/etc/nixos/secrets/$USERNAME.passwd";
-  };
-  users.mutableUsers = true;
-
-  environment.systemPackages = with pkgs; [
-    git curl wget vim htop file unzip
-    $TERMINAL fuzzel waybar mako xwayland-satellite
-    swaylock swayidle swaybg wl-clipboard grim slurp brightnessctl pavucontrol
-    networkmanagerapplet firefox
-  ];
-  environment.sessionVariables.NIXOS_OZONE_WL = "1";
-
-  nix.settings.experimental-features = [ "nix-command" "flakes" ];
-  nix.settings.trusted-users = [ "root" "@wheel" ];
-  nix.gc = { automatic = true; dates = "weekly"; options = "--delete-older-than 14d"; };
-  nixpkgs.config.allowUnfree = true;
-
-$build
-
-$sysrepos
-
-  services.openssh.enable = false;
-  system.stateVersion = "$sv";
-}
-NIX
-  info "wrote $cfg"
 }
 
-write_password() {
-  local f="/mnt/etc/nixos/secrets/$USERNAME.passwd"
-  [ "$DRY_RUN" = yes ] && { printf '  [dry-run] write hashed password to %s (0600)\n' "$f" >&2; return 0; }
-  if [ -z "$PASSWORD_HASH" ]; then
-    command -v mkpasswd >/dev/null 2>&1 || die "mkpasswd not found"
-    PASSWORD_HASH="$(printf '%s' "$PASSWORD" | mkpasswd -m sha-512 --stdin)"
-  fi
-  install -d -m 0700 "$(dirname "$f")"
-  ( umask 077; printf '%s\n' "$PASSWORD_HASH" >"$f" )
+save_log() { # into the new system, readable by root only
+  if [ "$DRY_RUN" = yes ] || [ "${#OUR_MOUNTS[@]}" -eq 0 ]; then return 0; fi
+  mkdir -p "$MNT/var/log"
+  install -m 0600 "$LOG_FILE" "$MNT/var/log/nixos-installer.log" || warn "the log could not be saved to the new system"
 }
 
-apply_rice() { # system module + user configs from r3dg0d/dotfiles
-  local dir=/mnt/etc/nixos/r3dg0d-dotfiles home="/mnt/home/$USERNAME"
+finish() {
+  local f
   if [ "$DRY_RUN" = yes ]; then
-    printf '  [dry-run] git clone %s %s\n' "$DOTFILES_REPO" "$dir" >&2
-    printf '  [dry-run] write /mnt/etc/nixos/r3dg0d-rice.nix (imports ./r3dg0d-dotfiles/nix/rice.nix)\n' >&2
-    printf '  [dry-run] HOME=%s %s/install.sh  (configs into ~/.config)\n' "$home" "$dir" >&2
+    section "Dry run finished: nothing was changed"
+    say "  The configuration it would write is in $STAGING:"
+    say ""
+    sed 's/^/    /' "$STAGING/configuration.nix" >&2
     return 0
   fi
-  info "applying the deep-space rice"
-  if ! git clone --quiet "$DOTFILES_REPO" "$dir" >>"$LOG_TMP" 2>&1; then
-    warn "could not clone $DOTFILES_REPO; installing without the rice"
-    RICE=no
-    sed -i 's# ./r3dg0d-rice.nix##' /mnt/etc/nixos/configuration.nix
-    return 0
+  save_log
+  sync
+  release_disk || warn "the disk is still in use; it is released when you restart"
+  STAGE=finished
+  section "Finished"
+  say "  NixOS is installed on $DISK."
+  for f in "${OPTIONAL_FAILED[@]}"; do warn "Not installed. Later you can run: ${f#*: }  (${f%%: *})"; done
+  say ""
+  say "  1. Type ${C_BOLD}reboot${C_OFF} and remove the installation medium."
+  [ "$LUKS" = no ] || say "  2. Type the encryption passphrase when it asks."
+  if [ "$DESKTOP" = yes ]; then
+    say "  $([ "$LUKS" = no ] && echo 2 || echo 3). Log in as $USER_NAME. The first login takes a moment longer."
+    say ""
+    say "  First steps:  Mod is the Windows key.  Mod+Space applications,  Mod+T terminal,"
+    say "                Mod+/ all shortcuts,  Mod+Comma settings,  Print screenshot."
+  else
+    say "  $([ "$LUKS" = no ] && echo 2 || echo 3). Log in as $USER_NAME."
   fi
-  cat >/mnt/etc/nixos/r3dg0d-rice.nix <<'NIX'
-# deep-space rice (github.com/r3dg0d/dotfiles): packages, fonts and SDDM theme.
-# Update with: sudo /etc/nixos/r3dg0d-post-install.sh   (or git -C /etc/nixos/r3dg0d-dotfiles pull)
-{ imports = [ ./r3dg0d-dotfiles/nix/rice.nix ]; }
-NIX
-  mkdir -p "$home"
-  HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
-    bash "$dir/install.sh" >>"$LOG_TMP" 2>&1 || warn "dotfiles install.sh failed (see $LOG_TMP)"
+  say ""
+  say "  Your configuration is in /etc/nixos. The log is /var/log/nixos-installer.log."
 }
 
-POST_URL="${NI_POST_INSTALL_URL:-https://raw.githubusercontent.com/r3dg0d/nixos-installer/main/post-install.sh}"
-fetch_post_install() {
-  local f=/mnt/etc/nixos/r3dg0d-post-install.sh here
-  here="$(dirname "${BASH_SOURCE[0]:-/nonexistent}")"
-  if [ "$DRY_RUN" = yes ]; then printf '  [dry-run] fetch %s -> %s\n' "$POST_URL" "$f" >&2; return 0; fi
-  if [ -f "$here/post-install.sh" ]; then cp "$here/post-install.sh" "$f"
-  elif ! curl -fsSL --max-time 60 "$POST_URL" -o "$f"; then
-    warn "could not download post-install.sh; system-wide repo builds disabled"
-    SYSTEM_REPOS=no; sed -i '/r3dg0d-post-install = {/,/^  };/d' /mnt/etc/nixos/configuration.nix; return 0
-  fi
-  chmod 755 "$f"
+# ---------- leaving ----------
+INSTALL_PID=''
+on_error() { log "command failed (status $1) at line $2: $3"; }
+# Ends a process group and waits for it: what still runs keeps /mnt busy.
+stop_group() {
+  local i
+  kill -TERM -- "-$1" 2>/dev/null
+  for ((i = 0; i < 100; i++)); do
+    kill -0 -- "-$1" 2>/dev/null || return 0
+    [ "$i" -ne 75 ] || kill -KILL -- "-$1" 2>/dev/null
+    sleep 0.2
+  done
 }
 
-# ---------- main ----------
+on_exit() {
+  local rc=$?
+  trap - EXIT ERR INT TERM HUP
+  set +e
+  [ -z "$INSTALL_PID" ] || stop_group "$INSTALL_PID"
+  if [ "$rc" -ne 0 ]; then
+    [ "$DIED" = yes ] || {
+      say ""
+      say "  ${C_RED}${C_BOLD}Stopped${C_OFF} while $STAGE (status $rc)."
+    }
+    save_log
+    if [ "$DISK_TOUCHED" = yes ]; then
+      release_disk || say "  Some mounts are still active: umount -R $MNT"
+      say "  $DISK has been changed and is not complete. You can start the installer again."
+    else
+      say "  No disk was changed."
+    fi
+    [ "$LOG_FILE" = /dev/null ] || say "  Log: $LOG_FILE"
+  fi
+  # A finished dry run leaves the generated preview for reading.
+  if [ -n "${WORK:-}" ] && ! { [ "$DRY_RUN" = yes ] && [ "$rc" -eq 0 ]; }; then rm -rf "$WORK"; fi
+  exit "$rc"
+}
+
 main() {
-  preflight
-  gather
-  plan_layout
-  print_plan
-  if [ "$DRY_RUN" = yes ]; then
-    info "DRY RUN: no disk changes will be made"
-  else
-    confirm_wipe
-  fi
-  partition_and_mount
-  info "generating hardware configuration"
-  run nixos-generate-config --root /mnt
-  write_config
-  write_password
-  if [ "$SYSTEM_REPOS" = yes ]; then fetch_post_install; fi
-  REPO_SUMMARY="skipped"
-  if [ "$RICE" = yes ]; then apply_rice; fi
-  if [ "$CLONE_REPOS" = yes ]; then clone_repos; [ "$BUILD_REPOS" = yes ] && write_repo_installer; fi
-  if [ "$DRY_RUN" = no ] && [ -d "/mnt/home/$USERNAME" ]; then chown -R 1000:100 "/mnt/home/$USERNAME"; fi
-  info "running nixos-install (this takes a while)"
-  if [ "$DRY_RUN" = yes ]; then printf '  [dry-run] nixos-install --no-root-passwd --root /mnt\n' >&2
-  else
-    nixos-install --no-root-passwd --root /mnt 2>&1 | tee -a "$LOG_TMP" || die "nixos-install failed (see $LOG_TMP)"
-  fi
-  # The hashed password file is applied at activation; also set it directly so it is in /etc/shadow.
-  if [ "$DRY_RUN" = no ]; then
-    printf '%s:%s\n' "$USERNAME" "$PASSWORD_HASH" | nixos-enter --root /mnt -c 'chpasswd -e' >>"$LOG_TMP" 2>&1 \
-      || warn "could not set password via chpasswd (hashedPasswordFile still applies)"
-    mkdir -p /mnt/var/log && cp "$LOG_TMP" "/mnt$LOG_TARGET"
-  fi
+  parse_args "$@"
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/nixos-installer-work.XXXXXX")"
+  LOG_FILE="$(mktemp "${TMPDIR:-/tmp}/nixos-installer-log.XXXXXX")"
+  trap on_exit EXIT
+  trap 'on_error "$?" "$LINENO" "${BASH_COMMAND%% *}"' ERR
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
+  for secret in "$PASSWORD" "$PASSWORD_HASH" "$LUKS_PASSWORD"; do [ -z "$secret" ] || SECRETS+=("$secret"); done
+  log "nixos-installer $VERSION ($REVISION)"
 
-  cat >&2 <<DONE
+  say "${C_BOLD}NixOS installer $VERSION${C_OFF}   NixOS $RELEASE with the niri + iNiR desktop"
+  [ "$DRY_RUN" = no ] || say "${C_GREEN}Dry run: this only shows what would happen.${C_OFF}"
+  local d
+  for d in "${DEPRECATED[@]}"; do warn "$d"; done
 
-${G}${B}Done.${N}$( [ "$DRY_RUN" = yes ] && echo ' (dry run — nothing was changed)')
-  disk      $DISK ($BOOT_MODE, $FS$( [ "$LUKS" = yes ] && echo ', LUKS'))
-  host      $HOSTNAME_   user $USERNAME
-  desktop   niri via SDDM$( [ "$RICE" = yes ] && echo ", deep-space rice (ghostty)")
-  repos     $REPO_SUMMARY  -> /home/$USERNAME/src
-  system    $( [ "$SYSTEM_REPOS" = yes ] && echo "first boot: r3dg0d-post-install.service (log /var/log/r3dg0d-post-install.log)" || echo off)
-  user pkgs $( [ "$BUILD_REPOS" = yes ] && echo "first boot: r3dg0d-install-repos.service (log ~/src/install-repos.log)" || echo off)
-  config    /etc/nixos/configuration.nix
-  log       $( [ "$DRY_RUN" = yes ] && echo "$LOG_TMP" || echo "$LOG_TARGET") 
-$( [ "$DRY_RUN" = yes ] && echo "  preview   /tmp/r3dg0d-installer-configuration.nix" || echo "Remove the ISO and reboot.")
-DONE
+  check_system
+  ask_profile
+  ask_disk
+  ask_computer
+  ask_user
+  resolve_graphics
+  show_summary
+  prepare_config
+  [ "$DRY_RUN" = yes ] || confirm_wipe
+  install_system
+  install_optional
+  finish
 }
 
 main "$@"

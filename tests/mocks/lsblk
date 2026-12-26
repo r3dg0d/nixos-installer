@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""lsblk over the devices described in $MOCK_DISKS (JSON), for the options the
+installer uses. An entry lists what it sits on in "on"."""
+import json, os, sys
+
+devices = json.load(open(os.environ["MOCK_DISKS"]))
+flags, columns, paths = "", ["NAME"], []
+args = iter(sys.argv[1:])
+for a in args:
+    if a.startswith("-"):
+        flags += a[1:]
+        if a.endswith("o"):
+            columns = next(args).split(",")
+    else:
+        paths.append(a)
+
+by_name = {"/dev/" + d["NAME"]: d for d in devices}
+for d in devices:
+    if d.get("PATH"):
+        by_name[d["PATH"]] = d
+
+
+def above(d):
+    out = [d]
+    for c in devices:
+        if d["NAME"] in c.get("on", []):
+            out += above(c)
+    return out
+
+
+def below(d):
+    return [d] + [x for n in d.get("on", []) for x in below(by_name["/dev/" + n])]
+
+
+if paths:
+    if paths[0] not in by_name:
+        print(f"lsblk: {paths[0]}: not a block device", file=sys.stderr)
+        sys.exit(32)
+    top = by_name[paths[0]]
+    chosen = [top] if "d" in flags else below(top) if "s" in flags else above(top)
+else:
+    chosen = [d for d in devices if not d.get("on")]
+
+for d in chosen:
+    row = []
+    for c in columns:
+        v = str(d.get(c, "0" if c in ("RO", "RM") else ""))
+        if c == "NAME" and "p" in flags:
+            v = d.get("PATH", "/dev/" + v)
+        row.append(v)
+    print(" ".join(row).rstrip() if "r" in flags else "  ".join(row))

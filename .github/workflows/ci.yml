@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    name: Scripts (syntax, ShellCheck, format, regression tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix build -L --no-link .#checks.x86_64-linux.lint .#checks.x86_64-linux.scripts
+
+  systems:
+    name: Systems (evaluate every profile and GPU, build the desktop's configuration)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      # flake.lock has to match flake.nix: an installed machine is locked from it.
+      - run: nix flake lock --no-update-lock-file
+      # One process per check keeps the memory of a dozen systems apart.
+      - name: Checks
+        run: |
+          for check in $(nix eval --raw .#checks.x86_64-linux --apply 'c: toString (builtins.attrNames (removeAttrs c [ "lint" "scripts" ]))'); do
+            echo "::group::$check"
+            nix build -L --no-link ".#checks.x86_64-linux.$check"
+            echo "::endgroup::"
+          done

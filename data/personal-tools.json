@@ -1,0 +1,138 @@
+{
+  "dnscheck": {
+    "owner": "r3dg0d",
+    "repo": "dnscheck",
+    "rev": "20199602ee82f43cdcfd74ae639ef462e5356323",
+    "narHash": "sha256-8UP1JiShk5GVPU56zcebsqIDIlZFeakXf+2pTqYWu+Q=",
+    "kind": "cli",
+    "description": "Check for DNS leaks across resolv.conf, systemd-resolved, NetworkManager and VPNs"
+  },
+  "opsec-check": {
+    "owner": "r3dg0d",
+    "repo": "opsec-check",
+    "rev": "c62a7d8c98ec2ba8cfba919eaae8bae55e04a15b",
+    "narHash": "sha256-YKsRqmbvxzpWBsAZkBfDBaIt20GgP3NpnwVhvMOcYaw=",
+    "kind": "cli",
+    "description": "Privacy and security audit that runs the other checkers"
+  },
+  "netidentity": {
+    "owner": "r3dg0d",
+    "repo": "netidentity",
+    "rev": "4d9ee1d7ccf853c17a0190a78713a3bbdc13eaa5",
+    "narHash": "sha256-JWZefjUfZJIaPI2FnFhbTzQWaC+a0jKgZEZTNvYtR/8=",
+    "kind": "cli",
+    "description": "Snapshot and compare what your machine reveals on the network"
+  },
+  "macrandom": {
+    "owner": "r3dg0d",
+    "repo": "macrandom",
+    "rev": "87c17af0446a47e7bf79ed044d5af99d6aa3a801",
+    "narHash": "sha256-Q+LufmG+za05vgmrTI9g28mH+cTvfQ62HdALln8jnJk=",
+    "kind": "cli",
+    "description": "Randomise MAC addresses, with NetworkManager awareness and rollback"
+  },
+  "browserprivacy": {
+    "owner": "r3dg0d",
+    "repo": "browserprivacy",
+    "rev": "7147cdcd60ce572584549fef651568405584a09f",
+    "narHash": "sha256-TIIq3sK4M50bsM4EE7j6ACiw1iW2Lmvya8XVBB+CkQ8=",
+    "kind": "cli",
+    "description": "Read-only privacy audit of Chromium and Firefox profiles"
+  },
+  "fileshred": {
+    "owner": "r3dg0d",
+    "repo": "fileshred",
+    "rev": "ac2968cc3463e6987d7e926d8093300e54125ba2",
+    "narHash": "sha256-tjrXVd08DKm+vTIgpAzrUl5bEYRTL07WtaZBF19Gtu8=",
+    "kind": "cli",
+    "description": "Secure delete that is honest about SSDs and copy-on-write"
+  },
+  "metaclean": {
+    "owner": "r3dg0d",
+    "repo": "metaclean",
+    "rev": "6e67acd7848a277e970cc4dd32e6c674600c10f8",
+    "narHash": "sha256-Uz5P8z3I03xpTxFSku+/0zzbUrUgFWbT7G41VTRlXLQ=",
+    "kind": "cli",
+    "description": "Inspect and strip metadata from images, audio, video, PDF and Office files"
+  },
+  "mullvadctl": {
+    "owner": "r3dg0d",
+    "repo": "mullvadctl",
+    "rev": "c5cb9148282648accf918bbb0d5a99797e2d6aa6",
+    "narHash": "sha256-+/1AjgTRioLU5LaDQ3Sb794RmDqokUhUuuW9BdKOvgM=",
+    "kind": "cli",
+    "description": "Companion CLI for the Mullvad VPN"
+  },
+  "fakeperson": {
+    "owner": "r3dg0d",
+    "repo": "fakeperson",
+    "rev": "6fd102281101b1c50dae2bd8edc0253a29d1ec7c",
+    "narHash": "sha256-OdqWxxl0nfO340La7hu/guN3QoiLwxdhaab/uXByAsg=",
+    "kind": "gui",
+    "description": "Clearly labelled fictional characters and test data"
+  },
+  "nixpresence": {
+    "owner": "r3dg0d",
+    "repo": "nixpresence",
+    "rev": "2a39fbf01b7e299e1ae3d1a7280115cfdc33aa33",
+    "narHash": "sha256-NUzNmXhytVU2Vu6zbqEdgDSYFCwKrvCMPTFp3KWYamU=",
+    "kind": "gui",
+    "description": "VRChat chatbox and Discord presence"
+  },
+  "blurcam": {
+    "owner": "r3dg0d",
+    "repo": "blurcam",
+    "rev": "9a282f9077677332db43b116920465e80e55b82a",
+    "narHash": "sha256-yOFt8BgE5qnUviDu4Ix8QSKpHwC9KKn3s28gTNVjf04=",
+    "kind": "gui",
+    "description": "Blur or pixelate faces in your webcam, locally"
+  },
+  "keystroke-noise": {
+    "owner": "r3dg0d",
+    "repo": "KeystrokeNoise",
+    "rev": "4efae209a7ad9444dbe8c2077d0eff6b01d0afc5",
+    "narHash": "sha256-l4qNb0FW9Y8lygviFosCZY5dYBMSqseCxyBEOxsNJGc=",
+    "kind": "cli",
+    "description": "Mechanical keyboard sounds, without logging what you type"
+  },
+  "matrix": {
+    "owner": "r3dg0d",
+    "repo": "matrix",
+    "rev": "571db09a1af4937ddb6eaae3e39f79cd131429df",
+    "narHash": "sha256-QmGZDVp8laLyNGtcARsPQfRvtuMKlpNAGB5tiGoIB3w=",
+    "kind": "cli",
+    "description": "Digital rain for the terminal"
+  },
+  "ghostfx": {
+    "owner": "r3dg0d",
+    "repo": "ghostfx",
+    "rev": "fe12e092367856aa2b998b0bb1877347ab09854b",
+    "narHash": "sha256-lCC4+pEMcWKGhSYATYCxdy1fCaw9MWmAZbmuJjXQkHM=",
+    "kind": "cli",
+    "description": "Animated shaders for the Ghostty terminal"
+  },
+  "nulltype-font": {
+    "owner": "r3dg0d",
+    "repo": "nulltype-font",
+    "rev": "965612ac9d748857b28dfcda2d892727232ce32c",
+    "narHash": "sha256-FrPrh2TWrQYKOamkCf2SgOiToyNyF/gN7BJ65jqY2dM=",
+    "kind": "font",
+    "description": "NullType, a chamfered monospace typeface"
+  },
+  "zerodot-font": {
+    "owner": "r3dg0d",
+    "repo": "zerodot-font",
+    "rev": "97c1655cf9515f917e7f7b2ef64b34b8e4020c64",
+    "narHash": "sha256-iFVPoGzEf696WiPh6XViBfe+WIAiBRGRMbcKvkAWr2Y=",
+    "kind": "font",
+    "description": "Zerodot, a dot-matrix display typeface"
+  },
+  "cellforge-font": {
+    "owner": "r3dg0d",
+    "repo": "cellforge-font",
+    "rev": "da2bc523727b24e538fda4ec72aa4a60419843cb",
+    "narHash": "sha256-gYm2ucg/dWKcGq9+n7qDiunNW6sc7gGku46JtRTuSy0=",
+    "kind": "font",
+    "description": "Cellforge, a pixel-grid typeface"
+  }
+}

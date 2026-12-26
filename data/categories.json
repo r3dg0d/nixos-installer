@@ -1,0 +1,8 @@
+{
+  "development": "GitHub CLI, Node.js, Python, VSCodium, direnv and Nix tooling",
+  "creative": "OBS Studio, GIMP, Krita, Inkscape and Blender",
+  "gaming": "Steam (proprietary), GameMode, MangoHud, Heroic and Prism Launcher",
+  "vr": "WiVRn streaming for standalone headsets, with Steam (proprietary)",
+  "communication": "Equibop (Discord client) and Thunderbird",
+  "productivity": "LibreOffice, qBittorrent and Flatpak"
+}
