@@ -133,3 +133,20 @@ graphics_summary() {
   [ "$VIRT" = none ] || s+=", $VIRT guest"
   printf '%s' "$s"
 }
+
+# text_console: the virtual console this runs on, or nothing in a graphical
+# terminal or over SSH. sudo runs commands on a terminal of its own, so `tty`
+# does not tell; one of the parent processes is still on the console.
+text_console() {
+  local pid="${1:-$$}" stat fields
+  while [ "$pid" -gt 1 ] && read -r stat <"${PROC:-/proc}/$pid/stat"; do
+    read -ra fields <<<"${stat##*) }" # state, parent, group, session, terminal
+    # Major number 4, minor 1 to 63: /dev/tty1 to /dev/tty63
+    if ((fields[4] > 4 * 256 && fields[4] < 4 * 256 + 64)); then
+      echo "/dev/tty$((fields[4] - 4 * 256))"
+      return 0
+    fi
+    pid="${fields[1]}"
+  done 2>/dev/null
+  return 0
+}

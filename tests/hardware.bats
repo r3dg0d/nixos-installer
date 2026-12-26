@@ -88,3 +88,16 @@ laptop() { mkdir -p "$T/sys/class/dmi/id"; echo 10 >"$T/sys/class/dmi/id/chassis
 @test "other machines are not told about 3D" {
   ! virtual_gpu_has_no_3d
 }
+
+@test "the text console is found through sudo's own terminal" {
+  PROC="$BATS_TEST_TMPDIR/proc"
+  mkdir -p "$PROC"/{40,30,20,10}
+  # A shell on pts/3 (major 136), below sudo and the login shell on tty2
+  echo "40 (bash) S 30 40 40 34819 40 0" >"$PROC/40/stat"
+  echo "30 (sudo (x) y) S 20 30 30 1026 30 0" >"$PROC/30/stat"
+  [ "$(text_console 40)" = /dev/tty2 ]
+  # A terminal window: nothing above it is on a console
+  echo "30 (ghostty) S 10 30 30 0 -1 0" >"$PROC/30/stat"
+  echo "10 (systemd) S 1 10 10 0 -1 0" >"$PROC/10/stat"
+  [ -z "$(text_console 40)" ]
+}

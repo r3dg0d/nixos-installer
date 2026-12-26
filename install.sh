@@ -475,12 +475,14 @@ ask_computer() {
 }
 
 load_console_keymap() {
-  local map
+  local map console
   [ "$DRY_RUN" = no ] && [ "$KEYMAP$KEY_VARIANT" != us ] || return 0
-  case "$(tty <"$TTY" 2>/dev/null)" in /dev/tty[0-9]*) ;; *) return 0 ;; esac
   case "$KEYMAP" in gb) map=uk ;; br) map=br-abnt2 ;; latam) map=la-latin1 ;; jp) map=jp106 ;; *) map="$KEYMAP" ;; esac
-  if [ -n "$KEY_VARIANT" ] || ! loadkeys "$map" >>"$LOG_FILE" 2>&1; then
-    warn "this console keeps its current layout. Type passwords using characters that are the same on both."
+  console="$(text_console)"
+  if [ -n "$console" ] && [ -z "$KEY_VARIANT" ] && loadkeys -C "$console" "$map" >>"$LOG_FILE" 2>&1; then
+    info "The keyboard is now $KEYMAP."
+  else
+    warn "this terminal keeps its keyboard layout, but you will log in with $KEYMAP${KEY_VARIANT:+ ($KEY_VARIANT)}. Choose a password you can type on both."
   fi
 }
 
@@ -589,7 +591,20 @@ install_system() {
   verify_install
 }
 
+# Most of the system is thousands of downloads. Nix keeps what it has, so when
+# a server had a bad moment, going on costs little and starting over a lot.
 run_nixos_install() {
+  local wait from
+  for wait in ${NI_RETRY_WAITS:-10 30 60} end; do
+    from="$(wc -c <"$LOG_FILE")"
+    if nixos_install_once; then return 0; fi
+    [ "$wait" != end ] && tail -c "+$((from + 1))" "$LOG_FILE" | download_failed || return 1
+    warn "a download failed. Trying again in $wait seconds; what is already there is kept."
+    sleep "$wait"
+  done
+}
+
+nixos_install_once() {
   local -a args=(--root "$MNT" --flake "$MNT/etc/nixos#$HOST_NAME" --no-root-passwd --no-channel-copy)
   [ "$DEBUG" = no ] || args+=(--show-trace)
   local rc=0

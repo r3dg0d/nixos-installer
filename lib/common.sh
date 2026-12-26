@@ -79,10 +79,30 @@ run() {
 fail_with_log() {
   if [ -s "$LOG_FILE" ]; then
     say ""
-    say "  Last lines of the log:"
-    tail -n 12 "$LOG_FILE" | cut -c1-200 | sed 's/^/    /' >&2
+    say "  From the log:"
+    first_error "$LOG_FILE" | cut -c1-200 | sed 's/^/    /' >&2
   fi
   die "$1" "Full log: $LOG_FILE"
+}
+
+# first_error FILE: what went wrong. Nix reports the cause first and then
+# everything that needed it, so the last lines rarely say. From the last command.
+first_error() {
+  awk '
+    /^([0-9:]+ )?\+ / { n = 0; found = 0 }
+    { all[++m] = $0 }
+    /^ *error:/ { found++ }
+    found == 1 && n < 200 { block[++n] = $0 }
+    END {
+      if (!n) { for (i = (m > 12 ? m - 11 : 1); i <= m; i++) print all[i]; exit }
+      print block[1]
+      for (i = (n > 12 ? n - 10 : 2); i <= n; i++) print block[i]
+    }' "$1"
+}
+
+# Reads a log: did a download fail, rather than a build?
+download_failed() {
+  grep -qiE 'unable to download|cannot download|HTTP error|curl: \([0-9]+\)|could not resolve host|connection (timed out|reset|refused)|timeout was reached|temporary failure in name resolution'
 }
 
 # ---------- prompts ----------

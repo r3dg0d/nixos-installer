@@ -190,3 +190,27 @@ type=L, name=nixos' ]
   refute_output "uid ="
   assert_no_calls '1000:100'
 }
+
+@test "a failed download is tried again, and the installation goes on" {
+  hook nixos-install "$(cat "$MOCK_HOOKS/nixos-install")
+    [ \"\$(grep -c '^nixos-install' \"\$MOCK_CALLS\")\" -gt 2 ] || { echo 'curl: (22) The requested URL returned error: 503'; exit 1; }"
+  NI_RETRY_WAITS="0 0 0" install_with --password-file "$(password_file)"
+  assert_status 0
+  assert_output "Trying again"
+  [ "$(grep -c '^nixos-install' "$MOCK_CALLS")" -eq 3 ]
+}
+
+@test "retries end, and a build that fails is not repeated" {
+  hook nixos-install 'echo "error: unable to download https://example.invalid"; exit 1'
+  NI_RETRY_WAITS="0 0" install_with --password-file "$(password_file)"
+  assert_status 1
+  [ "$(grep -c '^nixos-install' "$MOCK_CALLS")" -eq 3 ]
+  : >"$MOCK_CALLS"
+  hook nixos-install 'echo "error: Cannot build x.drv"; echo "  > gcc: no such option"; echo "error: Cannot build y.drv"; echo "  Reason: 1 dependency failed."; exit 1'
+  NI_RETRY_WAITS="0 0" install_with --password-file "$(password_file)"
+  assert_status 1
+  [ "$(grep -c '^nixos-install' "$MOCK_CALLS")" -eq 1 ]
+  # The cause is shown, not what followed from it.
+  assert_output "gcc: no such option"
+  refute_output "1 dependency failed"
+}
