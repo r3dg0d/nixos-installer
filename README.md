@@ -192,6 +192,8 @@ recording, so there is never a second one.
 ### Making it yours
 
 - **Look and behaviour:** `Mod+,`. iNiR keeps this in `~/.config/inir/config.json`.
+- **Weather:** iNiR asks an online service for it, and finds your town from your internet address. Turn it off,
+  or name a town, in the settings.
 - **Displays, input, shortcuts:** the settings above, or `~/.config/niri/config.d/90-user-extra.kdl`.
   Displays configure themselves; the file has an example for changing one.
 - **Programs:** `environment.systemPackages` in `/etc/nixos/configuration.nix`, `/etc/nixos/home.nix`
@@ -218,6 +220,9 @@ running system stays as it is.
 ```bash
 sudo nixos-rebuild switch --rollback
 ```
+
+This changes the running system, not the files: the next rebuild applies `/etc/nixos` again, so undo there what
+caused the trouble.
 
 If the system does not start, choose an earlier generation in the boot menu (hold `Space` or `Shift`
 if the menu does not show). To also return to the versions before the last `nixos-update`:
