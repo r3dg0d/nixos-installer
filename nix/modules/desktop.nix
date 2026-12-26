@@ -17,9 +17,9 @@ let
 
   xkb = config.services.xserver.xkb;
 
-  # The dotfiles' iNiR, which also keeps the wallpaper chosen here on its first start.
+  # The dotfiles' iNiR, which also keeps the settings from here on its first start.
   inirPackage = (fromDotfiles "modules/desktop/inir.nix").programs.inir.package.overrideAttrs (old: {
-    patches = old.patches ++ [ ../patches/inir-keep-seeded-wallpaper.patch ];
+    patches = old.patches ++ [ ../patches/inir-keep-seeded-settings.patch ];
   });
 
   panels = pkgs.callPackage ../inir-hub.nix { src = inputs.inir-hub; inir = inirPackage; };

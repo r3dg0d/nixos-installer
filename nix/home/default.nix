@@ -27,6 +27,8 @@ let
       background.wallpaperPath = "${config.home.homeDirectory}/.local/share/wallpapers/iNiR/${baseNameOf wallpaper}";
       # iNiR is updated with the system, so its own update notices would mislead.
       shellUpdates.enabled = false;
+      # Everything the welcome asks is set here. `inir welcome` still opens it.
+      welcomeWizard.completed = true;
     };
 
   inherit (desktop) wallpaper;

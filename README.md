@@ -1,212 +1,319 @@
 # nixos-installer
 
-Two scripts:
+Installs NixOS 26.11 with a complete desktop from the official live ISO:
+[niri](https://github.com/niri-wm/niri), the [iNiR](https://github.com/snowarch/inir)
+shell and [NiriCapture](https://github.com/r3dg0d/NiriCapture), as configured in
+[r3dg0d's dotfiles](https://github.com/r3dg0d/dotfiles). You answer a few
+questions, reboot, and log in to a desktop that is ready to use.
 
-- **`install.sh`** runs from the NixOS live ISO, wipes a disk and installs NixOS with niri + SDDM.
-- **`post-install.sh`** runs on an installed NixOS and installs r3dg0d's repos **system-wide**
-  (declaratively, via `environment.systemPackages`). `install.sh` schedules it for first boot by
-  default.
+![The desktop after the first login](docs/screenshots/desktop.png)
 
-An open-source NixOS installer script. Run it from the official NixOS live ISO and it
-partitions a disk, installs NixOS with the **niri** Wayland compositor started from **SDDM**, and
-clones every public repo of [r3dg0d](https://github.com/r3dg0d) into `~/src`.
+<sub>All pictures are from systems installed by this script in a virtual machine.</sub>
 
 > [!WARNING]
-> **This erases the whole target disk.** Every partition and file on it is destroyed. The script
-> shows the disk and asks you to type its name before it touches anything, and `--dry-run` shows the
-> full plan without changing anything. Back up first.
+> **The installer erases the whole disk you choose**, including other systems
+> on it. There is no dual boot on the same disk. It shows the disk and what is on it, and
+> starts only after you type the disk's name. Back up first.
 
-## Quick start
+## What you get
 
-Boot the NixOS ISO (25.11 or newer, graphical or minimal), connect to the network, then:
+- **niri**, a scrolling tiling Wayland compositor, started from an SDDM login screen
+- **iNiR**: bar, dock, launcher, notifications, quick settings, lock screen, wallpapers and settings
+- **NiriCapture**: screenshots with annotation, and screen recording
+- **Ghostty**, Firefox, Nautilus, and viewers for pictures, PDFs and video
+- Sound (PipeWire), Wi-Fi and Bluetooth, removable drives, screen sharing, a keyring, power profiles
+- Drivers for Intel, AMD and NVIDIA graphics, chosen by what is in the machine
+- Your system as files in `/etc/nixos`, with pinned versions and a way back to every earlier state
+
+The Basalt wallpaper, the Bibata cursor, WhiteSur and Papirus icons, and the JetBrains Mono and
+Google Sans Flex fonts come set up. After the first login the settings are yours: the
+desktop's own settings write to them, and updates do not overwrite them.
+
+## Before you start
+
+| | |
+|---|---|
+| Processor | 64-bit Intel or AMD (`x86_64`) |
+| Memory | 4 GiB or more |
+| Disk | 12 GiB for `minimal`, 40 GiB for `desktop`, and 5 GiB more for each group of applications |
+| Firmware | UEFI or BIOS. **Secure Boot has to be off** |
+| Network | Needed during the installation; several GiB are downloaded |
+| ISO | NixOS **26.11**, minimal or graphical |
+
+1. Download the [NixOS 26.11 ISO](https://nixos.org/download/) and compare its checksum.
+2. Write it to a USB stick, for example with [Impression](https://apps.gnome.org/Impression/),
+   [Ventoy](https://www.ventoy.net/) or `dd`.
+3. Start the computer from the stick. In the graphical ISO, close the Calamares installer and
+   open a terminal.
+4. Connect to the network. A cable works on its own; for Wi-Fi run `nmtui`.
+
+## Install
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/r3dg0d/nixos-installer/main/install.sh | sudo bash
 ```
 
-Prompts are read from `/dev/tty`, so they work even though the script is piped. Preview first:
+It asks what to install, for the disk, your keyboard, language and time zone, and for a name and
+password. It then shows a summary, and checks that the complete system can be put together. The
+disk is untouched until you confirm after that.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/r3dg0d/nixos-installer/main/install.sh | sudo bash -s -- --dry-run
-```
+![The summary before anything is erased](docs/screenshots/installer-summary.png)
 
-## Inspect before running
+### Look first
 
-Piping a script into root is a trust decision. Read it first:
+Read the script, and see what it would do without changing anything:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/r3dg0d/nixos-installer/main/install.sh -o install.sh
 less install.sh
 sudo bash install.sh --dry-run
-sudo bash install.sh
 ```
 
-To pin an exact version, replace `main` in the URL with a commit SHA.
+### An exact version
+
+`install.sh` settles on one commit and takes everything from it. To choose the commit yourself:
+
+```bash
+rev=<full commit ID>
+curl -fsSL https://raw.githubusercontent.com/r3dg0d/nixos-installer/$rev/install.sh | sudo NI_REF=$rev bash
+```
+
+### Without questions
+
+```bash
+sudo bash install.sh --defaults --disk /dev/nvme0n1 --confirm-wipe /dev/nvme0n1 \
+  --user alex --password-file /root/password
+```
+
+`--confirm-wipe` replaces the question and has to name the same disk as `--disk`.
+
+## Profiles
+
+| Profile | Contents |
+|---|---|
+| `desktop` | the desktop described above; the default |
+| `workstation` | the desktop, plus groups of applications you pick |
+| `minimal` | a small system with NetworkManager and no graphical desktop |
+
+Groups for `--apps`, also available later through `nixos-apps`:
+
+| Group | Contents |
+|---|---|
+| `development` | GitHub CLI, Node.js, Python, VSCodium, direnv and Nix tooling |
+| `creative` | OBS Studio, GIMP, Krita, Inkscape and Blender |
+| `communication` | Equibop (Discord client) and Thunderbird |
+| `productivity` | LibreOffice, qBittorrent and Flatpak |
+| `gaming` | Steam (proprietary), GameMode, MangoHud, Heroic and Prism Launcher |
+| `vr` | WiVRn for standalone headsets, with Steam (proprietary) |
+
+Applications are installed in a second step. If one of them cannot be installed, you still get the
+finished desktop, and a message about what is missing.
 
 ## Options
 
-| Flag | Env var | Default | Meaning |
-|------|---------|---------|---------|
-| `--disk DEV` | `NI_DISK` | prompt (lists disks) | Disk to **wipe** and install to |
-| `--hostname NAME` | `NI_HOSTNAME` | `nixos` | Hostname |
-| `--user NAME` | `NI_USER` | prompt | Login user (in `wheel`, `networkmanager`) |
-| `--password PW` | `NI_PASSWORD` / `NI_PASSWORD_HASH` | prompt (hidden) | Hashed with `mkpasswd -m sha-512` |
-| `--timezone TZ` | `NI_TIMEZONE` | `UTC` | e.g. `America/Los_Angeles` |
+Every option can be left out; the installer then asks, or uses the default with `--defaults`.
+
+| Option | Variable | Default | |
+|---|---|---|---|
+| `--profile NAME` | `NI_PROFILE` | `desktop` | see above |
+| `--apps A,B` | `NI_APPS` | none | application groups |
+| `--tools A,B` | `NI_TOOLS` | none | r3dg0d's own tools; `nixos-apps list` shows them |
+| `--gpu LIST` | `NI_GPU` | `auto` | `nvidia`, `amd`, `intel`, or a list |
+| `--terminal NAME` | `NI_TERMINAL` | `ghostty` | or `alacritty`, `foot` |
+| `--no-post-install` | | | no optional applications |
+| `--disk DEV` | `NI_DISK` | asked | **erased** |
+| `--confirm-wipe DEV` | `NI_CONFIRM_WIPE` | asked | |
+| `--fs ext4\|btrfs` | `NI_FS` | `ext4` | Btrfs is compressed, with subvolumes `@`, `@home`, `@nix` |
+| `--luks`, `--no-luks` | `NI_LUKS` | no | encryption |
+| `--luks-password-file F` | `NI_LUKS_PASSWORD` | asked | first line of the file |
+| `--swap GB` | `NI_SWAP_GB` | `0` | swap partition; memory is compressed (zram) either way |
+| `--user NAME` | `NI_USER` | asked | may use `sudo` |
+| `--password-file F` | `NI_PASSWORD` | asked | first line of the file |
+| `--password-hash-file F` | `NI_PASSWORD_HASH` | | from `mkpasswd` |
+| `--hostname NAME` | `NI_HOSTNAME` | `nixos` | |
+| `--timezone TZ` | `NI_TIMEZONE` | `UTC` | for example `Europe/Berlin` |
 | `--locale L` | `NI_LOCALE` | `en_US.UTF-8` | |
-| `--keymap MAP` | `NI_KEYMAP` | `us` | Console keymap and XKB layout |
-| `--swap GB` | `NI_SWAP_GB` | `0` | Swap partition size in GiB, `0` = none |
-| `--luks` / `--no-luks` | `NI_LUKS` | no | LUKS2-encrypt the root partition |
-| `--luks-password PW` | `NI_LUKS_PASSWORD` | prompt (hidden) | |
-| `--fs ext4\|btrfs` | `NI_FS` | `ext4` | btrfs uses `@`, `@home`, `@nix` subvolumes with zstd |
-| `--terminal ghostty\|alacritty\|foot` | `NI_TERMINAL` | `ghostty` with rice, else `alacritty` | terminal installed for `Mod+T` |
-| `--rice` / `--no-rice` | `NI_RICE` | on | apply the deep-space theme from [r3dg0d/dotfiles](https://github.com/r3dg0d/dotfiles) |
-| `--github-user NAME` | `NI_GITHUB_USER` | `r3dg0d` | Whose public repos to clone |
-| `--repos a,b,c` | `NI_REPOS` | all public non-fork repos | Explicit list instead of the GitHub API |
-| `--no-repos` | `NI_CLONE_REPOS=no` | | Clone nothing |
-| `--system-repos` / `--no-system-repos` | `NI_SYSTEM_REPOS` | on | First boot: run `post-install.sh` as root (system-wide packages) |
-| `--build-repos` / `--no-build-repos` | `NI_BUILD_REPOS` | off | First boot: install flake packages into the user's Nix profile instead/as well |
-| `--confirm-wipe DEV` | `NI_CONFIRM_WIPE` | | Unattended wipe confirmation; must equal `--disk` |
-| `--defaults` | | | Use defaults for anything not given (disk, user, password still required) |
-| `--dry-run` | | | Print the plan and the generated config; change nothing |
+| `--keymap LAYOUT` | `NI_KEYMAP` | `us` | for example `gb`, `de` |
+| `--keymap-variant V` | `NI_KEYMAP_VARIANT` | | for example `dvorak` |
+| `--clone-repos` | `NI_CLONE_REPOS=yes` | no | clone all public repositories to `~/src` |
+| `--repos A,B` | `NI_REPOS` | | clone only these |
+| `--github-user NAME` | `NI_GITHUB_USER` | `r3dg0d` | whose repositories |
+| `--dry-run` | | | show everything, change nothing |
+| `--defaults` | | | do not ask what has a default |
+| `--debug` | | | show commands and Nix traces |
+| | `NI_REF` | `main` | revision of this repository |
+| | `NI_BOOT_MODE` | detected | `uefi` or `bios` |
 
-Fully unattended example:
+There is no `--password`: arguments are visible to every program on the machine.
 
-```bash
-sudo NI_PASSWORD='change-me' bash install.sh --disk /dev/nvme0n1 --confirm-wipe /dev/nvme0n1 \
-  --user vincent --hostname zion --timezone America/Los_Angeles --fs btrfs --swap 16 --defaults
-```
+### Encryption
 
-## What it does
+`--luks` encrypts the system partition with LUKS2, and a swap partition with a new key at every
+start. The computer asks for the passphrase before NixOS starts. `/boot` stays readable. **Without
+the passphrase the data is gone**; there is no recovery key. Hibernation does not work, because
+the swap key is not kept.
 
-1. **Preflight:** checks it is root on NixOS (the live ISO), that required tools exist, that
-   `cache.nixos.org` is reachable, and whether the machine booted UEFI or BIOS.
-2. **Partitions** the disk with GPT:
-   - UEFI: 1 GiB ESP (`/boot`, vfat) → optional swap → root.
-   - BIOS: 1 MiB BIOS boot → 1 GiB `/boot` (ext4) → optional swap → root.
-   - With `--luks`, root is LUKS2 (`cryptroot`) and swap is re-encrypted with a random key each
-     boot (no hibernation).
-3. Formats, mounts and runs `nixos-generate-config --root /mnt`.
-4. Writes `/etc/nixos/configuration.nix` (plain, no flake) with:
-   - **niri** (`programs.niri.enable`), **SDDM** with Wayland enabled and niri as the default session
-   - ghostty (with the rice; otherwise alacritty or foot), fuzzel, waybar, mako, xwayland-satellite, swaylock/swayidle/swaybg,
-     wl-clipboard, grim/slurp, Firefox, xdg-desktop-portal-gtk, polkit, gnome-keyring
-   - PipeWire (ALSA/Pulse/JACK), NetworkManager, Bluetooth, redistributable firmware, graphics
-   - your user in `wheel`, with the password stored as a hash in
-     `/etc/nixos/secrets/<user>.passwd` (mode 0600)
-   - Nix flakes enabled, weekly garbage collection, `allowUnfree`
-   - systemd-boot (UEFI) or GRUB (BIOS)
-5. **Clones repos** into `/home/<user>/src/` using the unauthenticated GitHub API (paged, public,
-   non-fork). A failed clone is logged and skipped.
-6. Saves `post-install.sh` as `/etc/nixos/r3dg0d-post-install.sh` and adds a one-shot
-   `r3dg0d-post-install.service`. On first boot, once the network is up, it runs as root and
-   installs the repos system-wide (see below). It runs once; log `/var/log/r3dg0d-post-install.log`.
-   With `--build-repos`, the older per-user mode is also set up: `~/src/install-repos.sh` and
-   `r3dg0d-install-repos.service` install each flake's default package into your Nix profile.
-7. Runs `nixos-install --no-root-passwd`, sets the user password, and saves the log to
-   `/var/log/r3dg0d-installer.log` on the new system.
+## Using the desktop
 
-There is no root password; use `sudo` as your user. After boot, edit
-`/etc/nixos/configuration.nix` and run `sudo nixos-rebuild switch`.
+`Mod` is the Windows key. `Mod+/` shows all shortcuts.
 
-## Theme: deep-space
-
-With `--rice` (default) the installer clones [r3dg0d/dotfiles](https://github.com/r3dg0d/dotfiles) to `/etc/nixos/r3dg0d-dotfiles`,
-adds `./r3dg0d-rice.nix` to `configuration.nix` imports (packages, JetBrains Mono Nerd Font, the `deep-space` SDDM theme) and copies
-the niri, ghostty, waybar, fuzzel, mako and fastfetch configs plus the wallpaper into the new user's home. `--no-rice` gives stock niri.
-
-![SDDM deep-space](https://raw.githubusercontent.com/r3dg0d/dotfiles/main/previews/sddm.png)
-![desktop mockup](https://raw.githubusercontent.com/r3dg0d/dotfiles/main/previews/desktop-mockup.png)
-
-(The desktop image is a labeled mockup; the SDDM one is a real greeter render.)
-
-## post-install.sh: repos system-wide
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/r3dg0d/nixos-installer/main/post-install.sh | sudo bash
-```
-
-For every public non-fork repo of the GitHub user (or `--repos a,b,c`):
-
-1. Clones it to `/opt/r3dg0d/src/<repo>`, or `git pull --ff-only` if it is already there.
-2. Detects what it provides: flake `packages.<system>.default` (or every named package when there
-   is no default), otherwise `package.nix` / `default.nix` via `callPackage`. `nixosModules` are
-   reported but not enabled.
-3. **Builds each package on its own.** A repo that fails to build is left out and logged, so one
-   broken repo never breaks your system rebuild.
-4. Writes `/etc/nixos/r3dg0d-repos.nix` listing only the packages that built, checks it evaluates,
-   adds `./r3dg0d-repos.nix` to `imports` in `configuration.nix` (once; a backup is kept as
-   `configuration.nix.bak-r3dg0d`) and runs `nixos-rebuild switch`.
-5. Prints included / skipped / failed per repo. Log: `/var/log/r3dg0d-post-install.log`.
-
-Re-run it any time to pull updates and rebuild. Options:
-
-| Flag | Meaning |
-|------|---------|
-| `--repos a,b,c` | Only these repos |
-| `--github-user NAME` | Default `r3dg0d`. Set `GITHUB_TOKEN` to avoid the 60 requests/hour API limit |
-| `--include-all` | Also include `r3dg0d`, `r3dg0d.github.io`, `dotfiles`, `nixos-installer` (skipped by default) |
-| `--src-dir DIR` | Clone location (default `/opt/r3dg0d/src`) |
-| `--no-update` | Don't pull repos that already exist |
-| `--no-switch` | Build and write the module, but don't edit `configuration.nix` or rebuild |
-
-Notes: flake packages are pulled in with `builtins.getFlake "git+file:///opt/r3dg0d/src/<repo>"`,
-so they use each repo's own pinned nixpkgs (`flake.lock`); `callPackage` repos use the system
-channel. If `/etc/nixos` is itself a flake, the script writes the module and tells you to add it
-to your `modules` and rebuild with `--impure`.
-
-### Dotfiles from post-install.sh
-
-`post-install.sh` also installs the rice (`--dotfiles`, default on; `--no-dotfiles` to skip):
-clones or fast-forwards r3dg0d/dotfiles into `/etc/nixos/r3dg0d-dotfiles` (`--dotfiles-dir DIR`), writes `r3dg0d-rice.nix`,
-checks that it evaluates, adds it to imports, runs `nixos-rebuild switch`, then runs the dotfiles `install.sh` as the user
-(`--user NAME`; default is the first normal account with UID >= 1000). Changed files are backed up to
-`~/.config/.dotfiles-backup/<timestamp>/`; unchanged files are skipped, so it is safe to re-run.
-
-### Build progress, timeouts and logs
-
-Each package is built with `nix build -L`; the full log goes to `/var/log/r3dg0d-post-install/<repo>_<attr>.log`
-and every 30 s a heartbeat line shows the elapsed time and the last log line (Rust and C++ builds can take
-several minutes each). A failed or timed-out build prints its log path and last lines, and the run continues.
-
-| Flag | Env | Default |
-|---|---|---|
-| `--timeout DUR` | `NI_BUILD_TIMEOUT` | `30m` per package (`0` = no limit) |
-| `--jobs N` / `--cores N` | `NI_JOBS` / `NI_CORES` | nix defaults |
-| `--log-dir DIR` | `NI_LOG_DIR` | `/var/log/r3dg0d-post-install` |
-
-Every repo tool that builds also gets a launcher (`r3dg0d-<tool>.desktop`) so it shows up in fuzzel.
-CLI tools open in the terminal with `--help` and leave a shell there. Icons are Papirus names by category:
-privacy (`security-high`), media (`applications-multimedia`), games (`applications-games`), and terminal tools (`utilities-terminal`).
-
-## apps.sh: everyday, gaming, streaming, dev and creative apps
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/r3dg0d/nixos-installer/main/apps.sh | sudo bash
-# pick and choose:
-curl -fsSL https://raw.githubusercontent.com/r3dg0d/nixos-installer/main/apps.sh | sudo bash -s -- --no-creative --add spotify,discord
-```
-
-This writes `/etc/nixos/r3dg0d-apps.nix`, checks that it evaluates together with your config, adds it to the imports once
-(backup `configuration.nix.bak-r3dg0d-apps`) and runs `nixos-rebuild switch`. By default it also runs `post-install.sh`
-(`--no-repos` to skip), so all the repo tools and their launchers come along in `r3dg0d-repos.nix`, with nothing duplicated.
-
-| Category (`--no-X` to drop) | What |
+| Keys | |
 |---|---|
-| `gaming` | Steam (`programs.steam`; `--steam-remote-play` / `--steam-dedicated` open firewall ports, off by default), GameMode, Lutris, Heroic, ProtonUp-Qt, MangoHud, Prism Launcher, 32-bit graphics |
-| `streaming` | OBS Studio with wlrobs and PipeWire audio capture, Vesktop |
-| `dev` | VS Code, git, gh, rustup, Node.js, Python 3 |
-| `everyday` | Firefox, Thunar, mpv, VLC, imv, btop, grim, slurp, wl-clipboard, GNOME/GTK portals (screen sharing on niri) |
-| `creative` | GIMP, Krita, Blender |
+| `Mod+Space` | applications and search |
+| `Mod+T`, `Mod+Return` | terminal |
+| `Mod+F`, `Mod+W` | files, browser |
+| `Mod+Q` | close the window |
+| `Mod+←` `→` `↑` `↓` | move between windows (`Shift` moves the window) |
+| `Mod+1` … `9` | workspaces (`Ctrl` moves the column there) |
+| `Mod+Tab` | overview |
+| `Mod+D`, `Mod+Shift+F`, `Mod+A` | maximise, fullscreen, float |
+| `Mod+R`, `Mod+-`, `Mod+=` | column width |
+| `Mod+V`, `Mod+N` | clipboard history, quick settings |
+| `Mod+,` | settings |
+| `Ctrl+Alt+T` | wallpaper |
+| `Mod+Shift+W` | switch to another style of iNiR |
+| `Mod+Alt+L`, `Mod+Shift+Q` | lock, session menu |
 
-`--add a,b,c` adds any nixpkgs attributes (each is checked first). The module sets `nixpkgs.config.allowUnfree = true` for Steam and VS Code.
-Icons for fuzzel come from `papirus-icon-theme` (the dotfiles' fuzzel uses `icon-theme=Papirus-Dark`).
+### Screenshots and recordings
 
-## niri basics
+| Keys | |
+|---|---|
+| `Print` | NiriCapture: pick a region, annotate, copy or save |
+| `Mod+Print`, `Ctrl+Print` | the whole screen |
+| `Shift+Print`, `Alt+Print` | the window (`Alt+Print` does not reach the desktop from many laptop keyboards) |
+| `Mod+Alt+R` | start or stop recording the screen |
+| `Mod+Alt+Shift+R` | record a region |
 
-The first time niri starts it writes a default config to `~/.config/niri/config.kdl`.
-`Mod+T` opens ghostty with the rice (stock niri config: alacritty; if you chose foot, change that bind), `Mod+D` opens fuzzel, `Mod+Shift+/` shows the hotkey overlay. Add
-`spawn-at-startup "waybar"` and `spawn-at-startup "mako"` to that file for a bar and notifications.
+Pictures go to `~/Pictures/Screenshots`. iNiR's recording button and these keys control the same
+recording, so there is never a second one.
 
-## License
+![NiriCapture selecting a region](docs/screenshots/niricapture.png)
 
-MIT, see [LICENSE](LICENSE).
+### Making it yours
+
+- **Look and behaviour:** `Mod+,`. iNiR keeps this in `~/.config/inir/config.json`.
+- **Displays, input, shortcuts:** the settings above, or `~/.config/niri/config.d/90-user-extra.kdl`.
+  Displays configure themselves; the file has an example for changing one.
+- **Programs:** `environment.systemPackages` in `/etc/nixos/configuration.nix`, `/etc/nixos/home.nix`
+  for your account, then `sudo nixos-rebuild switch`.
+- **More panels and widgets:** Settings → Hub. It shows those that fit the installed iNiR.
+
+`desktop-reset niri` and `desktop-reset inir` go back to the first settings and keep a copy of yours.
+
+## Looking after the system
+
+```bash
+sudo nixos-update              # newer packages, same release
+sudo nixos-update --desktop    # and a newer iNiR, NiriCapture and configuration, as tested together
+nixos-apps list                # applications you can add
+sudo nixos-apps add gaming
+desktop-doctor                 # checks the desktop and says what to do
+```
+
+`nixos-update` builds everything first. If that fails, the previous versions are put back and the
+running system stays as it is.
+
+### Going back
+
+```bash
+sudo nixos-rebuild switch --rollback
+```
+
+If the system does not start, choose an earlier generation in the boot menu (hold `Space` or `Shift`
+if the menu does not show). To also return to the versions before the last `nixos-update`:
+
+```bash
+sudo cp /etc/nixos/flake.lock.previous /etc/nixos/flake.lock
+```
+
+### What is in `/etc/nixos`
+
+| File | |
+|---|---|
+| `configuration.nix` | your computer: disks, name, language, account, packages |
+| `home.nix` | your account's programs and settings |
+| `apps.json` | the application groups, changed by `nixos-apps` |
+| `hardware-configuration.nix` | detected hardware |
+| `flake.nix`, `flake.lock` | where everything comes from, and in which version |
+| `vendor/nixos-installer` | the desktop's modules: this repository at the revision that installed you |
+
+Nothing in there refers to the ISO or to temporary files, so the directory is all you need to keep.
+It contains no passwords.
+
+## Graphics
+
+| | |
+|---|---|
+| Intel, AMD | Mesa, with hardware video decoding |
+| NVIDIA RTX, GTX 16 and newer | NVIDIA's driver with the open kernel module |
+| NVIDIA GTX 750 to GTX 10 | the 580 driver, the last one for these cards |
+| Older NVIDIA | nouveau |
+| Laptops with Intel or AMD, and NVIDIA | the integrated GPU by default; `nvidia-offload <program>` uses the other |
+
+To change it, edit `nixosInstaller.graphics` in `/etc/nixos/configuration.nix`.
+
+**In a virtual machine**, turn on 3D acceleration, or niri shows a black screen. In virt-manager:
+video model Virtio with 3D acceleration, and a Spice display with OpenGL and no listen address.
+
+## When something goes wrong
+
+**The installer stops.** The message says whether the disk was changed. If not, fix the cause and
+start again. If it was, starting again is also fine: the installer closes what it opened. The log is
+in `/tmp/nixos-installer-log.*`, and in `/var/log/nixos-installer.log` once installed. Passwords
+are not in it.
+
+**It refuses the disk.** It is in use: mounted, used for swap, part of LVM or RAID, or what the live
+system runs from. The message says which. Close it yourself, for example with `umount`.
+
+**No bar or launcher after logging in.** The first start takes up to half a minute. Then run
+`desktop-doctor` in a terminal (`Mod+T`), or `journalctl --user -b -u inir`.
+
+**No desktop at all.** `Ctrl+Alt+F3` gives a text login.
+
+**The system does not start.** Boot the ISO, open the system and repair it from inside:
+
+```bash
+sudo cryptsetup open /dev/nvme0n1p2 cryptroot     # only if encrypted; see lsblk for the partition
+sudo mount /dev/mapper/cryptroot /mnt             # or the partition; for Btrfs add -o subvol=@
+sudo mount -o subvol=@nix /dev/mapper/cryptroot /mnt/nix    # Btrfs only
+sudo mount -o subvol=@home /dev/mapper/cryptroot /mnt/home  # Btrfs only
+sudo mount /dev/nvme0n1p1 /mnt/boot
+sudo nixos-enter
+```
+
+## Limits
+
+- One disk, erased completely. No dual boot on it, no manual partitioning, no RAID, no Secure Boot.
+- `x86_64` only, and only the NixOS 26.11 ISO. Other releases are not tested.
+- Tested in virtual machines. The drivers for Intel, AMD and NVIDIA are built and evaluated, but have
+  not been run on that hardware by the tests. If something is off on yours, please open an issue.
+- Everything comes from the internet: there is no offline installation.
+- iNiR stays at the version the dotfiles are made for, which is not always the newest.
+
+## Development
+
+```bash
+nix develop
+tests/lint.sh
+bats tests/
+nix flake check
+```
+
+[docs/TESTING.md](docs/TESTING.md) explains the tests and the virtual machines.
+[docs/AUDIT.md](docs/AUDIT.md) lists what was wrong in earlier versions and what fixed it.
+
+The modules work without the installer, as `nixosModules.default` of this flake:
+
+```nix
+nixosInstaller.desktop = { enable = true; user = "alex"; };
+```
+
+## Credits
+
+- [niri](https://github.com/niri-wm/niri) (GPL-3.0) by Ivan Molodetskikh and contributors
+- [iNiR](https://github.com/snowarch/inir) (GPL-3.0) and [its panels](https://github.com/snowarch/inir-hub) by snowarch and contributors, including the ii-pixel login screen
+- [NiriCapture](https://github.com/r3dg0d/NiriCapture) (GPL-3.0), a port of [HyprCapture](https://github.com/gfhdhytghd/HyprCapture)
+- [r3dg0d/dotfiles](https://github.com/r3dg0d/dotfiles) (MIT), with the Basalt wallpaper
+- [NixOS](https://nixos.org) and [Home Manager](https://github.com/nix-community/home-manager)
+
+This repository is under the [MIT License](LICENSE). The programs it installs have their own licenses.

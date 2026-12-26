@@ -87,8 +87,8 @@ let
     "the login screen is ii-pixel" = (cfg "desktop").services.displayManager.sddm.theme == "ii-pixel";
     "iNiR carries the recorder patch" =
       lib.any (p: lib.hasSuffix "inir-recorder-toggle.patch" "${p}") (cfg "desktop").programs.inir.package.patches;
-    "iNiR keeps the seeded wallpaper on its first start" =
-      lib.any (p: lib.hasSuffix "inir-keep-seeded-wallpaper.patch" "${p}") (cfg "desktop").programs.inir.package.patches;
+    "iNiR keeps the seeded settings on its first start" =
+      lib.any (p: lib.hasSuffix "inir-keep-seeded-settings.patch" "${p}") (cfg "desktop").programs.inir.package.patches;
     "iNiR installs its panels from the pinned catalogue" =
       let url = (cfg "desktop").systemd.user.services.inir.environment.INIR_HUB_SOURCES; in
       lib.hasPrefix builtins.storeDir url && (cfg "desktop").environment.sessionVariables.INIR_HUB_SOURCES == url;

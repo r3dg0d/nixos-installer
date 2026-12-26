@@ -19,6 +19,10 @@ runCommand "niri-config"
 
   substituteInPlace 10-input-and-cursor.kdl --replace-fail 'layout "us"' "$xkb"
   substituteInPlace 70-binds.kdl --replace-fail 'spawn "ghostty"' "spawn \"$terminal\""
+  # With a PS/2 keyboard, as in many laptops, the kernel keeps Alt+Print for SysRq
+  substituteInPlace 70-binds.kdl --replace-fail '    Alt+Print  { screenshot-window; }' \
+    '    Alt+Print  { screenshot-window; }
+    Shift+Print { screenshot-window; }'
 
   # Upstream this file holds the output block of one 3440x1440 monitor. Without
   # any output block niri picks each display's preferred mode and scale.

@@ -10,3 +10,14 @@
  elif [[ -s "${USER_WALLPAPERS_DIR}/G5uBmitWkAAyk8s.jpg" ]]; then
    DEFAULT_WALLPAPER="${USER_WALLPAPERS_DIR}/G5uBmitWkAAyk8s.jpg"
  fi
+@@ -1086,6 +1089,10 @@
+   if [[ -f "${QUICKSHELL_FIRST_RUN_FILE}" ]]; then
+     x rm -f "${QUICKSHELL_FIRST_RUN_FILE}"
+   fi
++  # Settings that came complete need no welcome, which would also replace the wallpaper
++  if [[ "$(jq -r '.welcomeWizard.completed // false' "${DOTS_CORE_CONFDIR}/config.json" 2>/dev/null)" == true ]]; then
++    mkdir -p "${QUICKSHELL_FIRST_RUN_FILE%/*}" && echo "configured before the first start" > "${QUICKSHELL_FIRST_RUN_FILE}"
++  fi
+ fi
+ 
+ #####################################################################################

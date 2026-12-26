@@ -277,6 +277,28 @@ class VM:
             else:
                 self.key(c, 20)
 
+    def point(self, x, y, width=1920, height=1080):
+        self.command("input-send-event", events=[
+            {"type": "abs", "data": {"axis": a, "value": int(at * 32767 / size)}}
+            for a, at, size in (("x", x, width), ("y", y, height))])
+        time.sleep(0.1)
+
+    def button(self, down, name="left"):
+        self.command("input-send-event", events=[{"type": "btn", "data": {"button": name, "down": down}}])
+        time.sleep(0.08)
+
+    def click(self, x, y, name="left"):
+        self.point(x, y)
+        self.button(True, name)
+        self.button(False, name)
+
+    def drag(self, x1, y1, x2, y2, steps=12):
+        self.point(x1, y1)
+        self.button(True)
+        for i in range(1, steps + 1):
+            self.point(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps)
+        self.button(False)
+
     def screenshot(self, label):
         self.count += 1
         path = self.shots / f"{self.name}-{self.count:02d}-{label}.png"
