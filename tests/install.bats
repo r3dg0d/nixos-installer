@@ -216,3 +216,22 @@ type=L, name=nixos' ]
   assert_output "gcc: no such option"
   refute_output "1 dependency failed"
 }
+
+@test "a machine with little memory gets swap for the installation only" {
+  PROC="$T/proc" && mkdir -p "$PROC" && export PROC
+  echo "MemTotal:        6000000 kB" >"$PROC/meminfo"
+  install_with --password-file "$(password_file)"
+  assert_status 0
+  local swap="$T/mnt/.installer-swap"
+  grep -qxF "swapon $swap" "$MOCK_CALLS"
+  grep -q '^nixos-install .*--cores [12]$' "$MOCK_CALLS"
+  grep -qxF "swapoff $swap" "$MOCK_CALLS"
+  [ ! -e "$swap" ]
+  # Before unmounting, or that would fail.
+  [ "$(grep -nxF "swapoff $swap" "$MOCK_CALLS" | cut -d: -f1)" -lt "$(grep -n '^umount' "$MOCK_CALLS" | tail -n1 | cut -d: -f1)" ]
+  : >"$MOCK_CALLS"
+  MOCK_FAIL='nixos-install *' install_with --password-file "$(password_file)" --fs btrfs
+  assert_status 1
+  grep -qxF "btrfs filesystem mkswapfile --size 6g $swap" "$MOCK_CALLS"
+  grep -qxF "swapoff $swap" "$MOCK_CALLS"
+}

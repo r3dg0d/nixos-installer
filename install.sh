@@ -388,7 +388,7 @@ check_system() {
   elif [ -d "$SYSFS/firmware/efi/efivars" ]; then BOOT_MODE=uefi; else BOOT_MODE=bios; fi
   ok "started in $([ "$BOOT_MODE" = uefi ] && echo UEFI || echo 'legacy BIOS') mode"
 
-  mem="$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null || echo 0)"
+  mem="$(memory_mib)"
   if [ "$mem" -lt 3500 ]; then warn "only $mem MiB of memory; 4 GiB or more is recommended to install"; else ok "$((mem / 1024)) GiB of memory"; fi
 
   if curl -fsS --retry 2 --max-time 15 -o /dev/null "${NI_CACHE_URL:-https://cache.nixos.org}/nix-cache-info" 2>>"$LOG_FILE"; then
@@ -586,6 +586,7 @@ install_system() {
   write_lock "$etc"
 
   info "Installing. Most of it is downloaded; NiriCapture is compiled. This is the long part."
+  [ "$DESKTOP" = no ] || [ "$(memory_mib)" -ge 12288 ] || add_temporary_swap
   run_nixos_install || fail_with_log "nixos-install failed"
   set_password
   verify_install
@@ -607,7 +608,10 @@ run_nixos_install() {
 nixos_install_once() {
   local -a args=(--root "$MNT" --flake "$MNT/etc/nixos#$HOST_NAME" --no-root-passwd --no-channel-copy)
   [ "$DEBUG" = no ] || args+=(--show-trace)
-  local rc=0
+  local rc=0 cores
+  # A compiler takes up to 2 GiB, and more of them than fit bring all to a halt.
+  cores=$(($(memory_mib) / 2048))
+  [ "$cores" -ge "$(nproc)" ] || args+=(--cores "$((cores > 0 ? cores : 1))")
   log "+ nixos-install ${args[*]}"
   # Nix draws its progress bar only on a terminal, so without one stay quiet
   # and show a line now and then.

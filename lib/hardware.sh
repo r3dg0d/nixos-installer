@@ -150,3 +150,5 @@ text_console() {
   done 2>/dev/null
   return 0
 }
+
+memory_mib() { awk '/^MemTotal:/ { m = $2 } END { print int(m / 1024) }' "${PROC:-/proc}/meminfo" 2>/dev/null || echo 0; }

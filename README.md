@@ -292,7 +292,7 @@ sudo nixos-enter
 
 - One disk, erased completely. No dual boot on it, no manual partitioning, no RAID, no Secure Boot.
 - `x86_64` only, and only the NixOS 26.11 ISO. Other releases are not tested.
-- Tested in virtual machines. The drivers for Intel, AMD and NVIDIA are built and evaluated, but have
+- Tested in virtual machines. The configurations for Intel, AMD and NVIDIA graphics are evaluated, but have
   not been run on that hardware by the tests. If something is off on yours, please open an issue.
 - Everything comes from the internet: there is no offline installation.
 - iNiR stays at the version the dotfiles are made for, which is not always the newest.

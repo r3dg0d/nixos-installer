@@ -9,6 +9,7 @@ CRYPT_NAME=cryptroot
 # What this run mounted or opened, newest last. Cleanup touches nothing else.
 OUR_MOUNTS=()
 OUR_CRYPT=''
+OUR_SWAP=''
 
 list_disks() { lsblk -dpnro NAME,TYPE 2>/dev/null | awk '$2 == "disk" || $2 == "loop" { print $1 }'; }
 
@@ -336,6 +337,36 @@ prepare_disk() {
   fi
 }
 
+# The live system has no swap and keeps its own files in memory. Compiling next
+# to that froze a machine with 6 GiB. The file is on the new system's own
+# (perhaps encrypted) filesystem, and gone when the installer ends.
+add_temporary_swap() {
+  local file="$MNT/.installer-swap"
+  if {
+    if [ "$FS" = btrfs ]; then
+      btrfs filesystem mkswapfile --size 6g "$file"
+    else
+      install -m 0600 /dev/null "$file" && fallocate -l 6G "$file" && mkswap "$file"
+    fi && swapon "$file"
+  } >>"$LOG_FILE" 2>&1; then
+    OUR_SWAP="$file"
+    log "temporary swap in $file"
+  else
+    rm -f "$file"
+    warn "no temporary swap could be added; with little memory this may take long"
+  fi
+}
+
+remove_temporary_swap() {
+  [ -n "$OUR_SWAP" ] || return 0
+  swapoff "$OUR_SWAP" >>"$LOG_FILE" 2>&1 || {
+    log "could not stop using $OUR_SWAP"
+    return 1
+  }
+  rm -f "$OUR_SWAP"
+  OUR_SWAP=''
+}
+
 # A program that is just ending can hold on to a mount for a moment.
 unmount_patiently() {
   local i
@@ -350,6 +381,7 @@ unmount_patiently() {
 release_disk() {
   local i rc=0
   [ "$DRY_RUN" = no ] || return 0
+  remove_temporary_swap || rc=1
   for ((i = ${#OUR_MOUNTS[@]} - 1; i >= 0; i--)); do
     # nixos-install can leave /dev, /proc and /sys inside, so go recursively.
     if mountpoint -q "${OUR_MOUNTS[i]}"; then

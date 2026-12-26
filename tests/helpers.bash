@@ -3,7 +3,7 @@
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-CHANGING=(sfdisk wipefs mkfs.vfat mkfs.ext4 mkfs.btrfs mkswap swapon swapoff cryptsetup btrfs mount umount blockdev
+CHANGING=(sfdisk wipefs mkfs.vfat mkfs.ext4 mkfs.btrfs mkswap swapon swapoff cryptsetup btrfs mount umount blockdev fallocate
   partprobe udevadm nixos-install nixos-enter nixos-rebuild chpasswd loadkeys chown sync reboot systemctl)
 
 setup_machine() {
