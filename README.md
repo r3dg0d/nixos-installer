@@ -34,7 +34,7 @@ desktop's own settings write to them, and updates do not overwrite them.
 | | |
 |---|---|
 | Processor | 64-bit Intel or AMD (`x86_64`) |
-| Memory | 4 GiB or more |
+| Memory | 4 GiB or more; the desktop was tested with 6 GiB |
 | Disk | 12 GiB for `minimal`, 40 GiB for `desktop`, and 5 GiB more for each group of applications |
 | Firmware | UEFI or BIOS. **Secure Boot has to be off** |
 | Network | Needed during the installation; several GiB are downloaded |
@@ -154,6 +154,8 @@ the passphrase the data is gone**; there is no recovery key. Hibernation does no
 the swap key is not kept.
 
 ## Using the desktop
+
+![The login screen](docs/screenshots/login.jpg)
 
 `Mod` is the Windows key. `Mod+/` shows all shortcuts.
 

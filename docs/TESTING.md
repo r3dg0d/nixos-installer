@@ -70,6 +70,28 @@ v.key("meta_l+t"); v.screenshot("terminal")
 The desktop needs `gl=True`, and a host GPU that QEMU can use: niri does not
 draw without 3D acceleration.
 
+### Release checklist
+
+The parts to go through by hand before a release, with the state at 2.0.0.
+"Seen" means on the screen of a system installed by the installer in QEMU.
+
+| | State at 2.0.0 |
+|---|---|
+| UEFI and BIOS; virtio, NVMe and SATA; ext4 and Btrfs; with and without LUKS and swap | installed and started from its own disk |
+| All questions at the text console, with wrong answers | seen |
+| German keyboard: password in the installer, login screen, desktop | seen |
+| Without a local cache, 6 GiB of memory, everything from the internet | installed |
+| Ctrl+C during the installation, a failed download, starting again on the same disk | seen |
+| Login screen, wrong password, first login with bar, dock and wallpaper | seen |
+| Terminal, launcher, files, settings, quick settings, shortcut list, notifications | seen |
+| Region, screen and window screenshots; recording started and stopped by key | files checked |
+| Lock and unlock; lock before suspend | seen |
+| `nixos-rebuild switch`, `--rollback`, `nixos-update --desktop`, `nixos-apps add` twice | run |
+| Settings and niri edits after rebuild, rollback, power cut and restart | kept |
+| Intel, AMD and NVIDIA hardware, hybrid laptops | **evaluated only** |
+| Display after suspend | **not verified**: QEMU's virtual screen does not come back |
+| Wi-Fi, Bluetooth, real microphones and speakers, battery, screen sharing | **not tested**: needs hardware |
+
 ## What the automated tests cannot show
 
 CI evaluates and builds; it does not log in. Whether the desktop appears and its
