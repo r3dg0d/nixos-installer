@@ -629,6 +629,7 @@ show_progress() { # show_progress PID: elapsed time and size until PID ends
   while kill -0 "$1" 2>/dev/null; do
     if [ $((SECONDS - start)) -ge "$next" ]; then
       used="$(df -B1 --output=used "$MNT/nix" 2>/dev/null | tail -n1 | tr -d ' ')"
+      [ -z "$OUR_SWAP" ] || [ "${used:-0}" -lt $((6 * GIB)) ] || used=$((used - 6 * GIB))
       line="$(printf '%d:%02d min, %s installed' $(((SECONDS - start) / 60)) $(((SECONDS - start) % 60)) "$(human_size "${used:-0}")")"
       if [ -t 2 ]; then
         printf '\r    %s   ' "$line" >&2
