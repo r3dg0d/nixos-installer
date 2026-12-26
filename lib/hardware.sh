@@ -44,7 +44,7 @@ is_laptop() {
   local t
   t="$(cat "$SYSFS/class/dmi/id/chassis_type" 2>/dev/null || echo 0)"
   case "$t" in 8 | 9 | 10 | 11 | 14 | 30 | 31 | 32) return 0 ;; esac
-  compgen -G "$SYSFS/class/power_supply/BAT*" >/dev/null
+  any_file "$SYSFS"/class/power_supply/BAT*
 }
 
 detect_virtualisation() {

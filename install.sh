@@ -638,7 +638,7 @@ verify_install() {
   [ -L "$sys" ] || bad+=("no system profile")
   if [ "$BOOT_MODE" = uefi ]; then
     [ -s "$MNT/boot/EFI/systemd/systemd-bootx64.efi" ] || bad+=("systemd-boot is not installed")
-    compgen -G "$MNT/boot/loader/entries/nixos-*.conf" >/dev/null || bad+=("no boot entry")
+    any_file "$MNT"/boot/loader/entries/nixos-*.conf || bad+=("no boot entry")
   else
     [ -s "$MNT/boot/grub/grub.cfg" ] || bad+=("GRUB has no configuration")
   fi

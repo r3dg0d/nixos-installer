@@ -225,6 +225,9 @@ read_secret_file() { # read_secret_file VAR FILE: first line of FILE
   printf -v "$1" '%s' "$__line"
 }
 
+# any_file GLOB: whether an unquoted pattern matched anything.
+any_file() { [ -e "$1" ]; }
+
 in_list() { # in_list WORD ITEM...
   local w="$1" i
   shift
