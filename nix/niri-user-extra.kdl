@@ -1,0 +1,17 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// 90 — Your own settings
+// ─────────────────────────────────────────────────────────────────────────────
+// Loaded last, so anything here wins over the files above. niri reloads it when
+// you save. Displays configure themselves; to override one, run
+// `niri msg outputs` for its name and modes, then uncomment and edit:
+//
+// output "eDP-1" {
+//     mode "1920x1080@60.000"
+//     scale 1.25
+// }
+//
+// Your own keybindings:
+//
+// binds {
+//     Mod+B { spawn "firefox"; }
+// }

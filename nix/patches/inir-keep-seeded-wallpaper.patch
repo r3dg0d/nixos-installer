@@ -1,0 +1,12 @@
+--- a/sdata/subcmd-install/3.files.sh
++++ b/sdata/subcmd-install/3.files.sh
+@@ -987,6 +987,9 @@
+ DEFAULT_WALLPAPER=""
+ if [[ -n "$INIR_WALLS_DEFAULT_OVERRIDE" && -f "$INIR_WALLS_DEFAULT_OVERRIDE" && -s "$INIR_WALLS_DEFAULT_OVERRIDE" ]]; then
+   DEFAULT_WALLPAPER="$INIR_WALLS_DEFAULT_OVERRIDE"
++elif _seeded_wallpaper="$(jq -r '.background.wallpaperPath // empty' "${DOTS_CORE_CONFDIR}/config.json" 2>/dev/null)" && [[ -n "$_seeded_wallpaper" && -s "$_seeded_wallpaper" ]]; then
++  # A config.json from before the first start already chose one
++  DEFAULT_WALLPAPER="$_seeded_wallpaper"
+ elif [[ -s "${USER_WALLPAPERS_DIR}/G5uBmitWkAAyk8s.jpg" ]]; then
+   DEFAULT_WALLPAPER="${USER_WALLPAPERS_DIR}/G5uBmitWkAAyk8s.jpg"
+ fi
