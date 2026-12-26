@@ -40,6 +40,18 @@ in
       description = "Terminal opened by Mod+T and Mod+Return. Only Ghostty comes themed.";
     };
 
+    ocrLanguages = lib.mkOption {
+      type = with lib.types; listOf str;
+      default = [ "eng" ];
+      example = [ "eng" "deu" "jpn" ];
+      apply = l: lib.unique ([ "eng" ] ++ l);
+      description = ''
+        Languages iNiR can read text from the screen in, by their Tesseract
+        names. All but English are downloaded from GitHub when building, as
+        the NixOS cache does not have them.
+      '';
+    };
+
     wallpaper = lib.mkOption {
       type = lib.types.path;
       default = "${dotfiles}/home/wallpapers/Basalt.png";
@@ -70,6 +82,16 @@ in
         assertion = config.users.users ? ${cfg.user} && config.users.users.${cfg.user}.isNormalUser;
         message = "nixosInstaller.desktop.user is \"${cfg.user}\", which is not a normal user in users.users.";
       }];
+
+      # iNiR asks for nine languages, eight of which only GitHub has. One
+      # answer of 503 for one of them used to end the whole installation.
+      nixpkgs.overlays = [
+        (_: prev: {
+          tesseract = prev.tesseract // {
+            override = args: prev.tesseract.override (args // { enableLanguages = cfg.ocrLanguages; });
+          };
+        })
+      ];
 
       hardware.graphics.enable = lib.mkDefault true;
       hardware.bluetooth.enable = lib.mkDefault true;

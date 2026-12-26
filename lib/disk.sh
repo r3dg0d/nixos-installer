@@ -336,6 +336,16 @@ prepare_disk() {
   fi
 }
 
+# A program that is just ending can hold on to a mount for a moment.
+unmount_patiently() {
+  local i
+  for i in 1 2 3 4 5; do
+    if umount -R "$1" >>"$LOG_FILE" 2>&1; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+
 # Undo our mounts and mapping, newest first. Safe to call more than once.
 release_disk() {
   local i rc=0
@@ -343,7 +353,7 @@ release_disk() {
   for ((i = ${#OUR_MOUNTS[@]} - 1; i >= 0; i--)); do
     # nixos-install can leave /dev, /proc and /sys inside, so go recursively.
     if mountpoint -q "${OUR_MOUNTS[i]}"; then
-      umount -R "${OUR_MOUNTS[i]}" >>"$LOG_FILE" 2>&1 || {
+      unmount_patiently "${OUR_MOUNTS[i]}" || {
         log "could not unmount ${OUR_MOUNTS[i]}"
         rc=1
       }

@@ -198,6 +198,8 @@ recording, so there is never a second one.
   Displays configure themselves; the file has an example for changing one.
 - **Programs:** `environment.systemPackages` in `/etc/nixos/configuration.nix`, `/etc/nixos/home.nix`
   for your account, then `sudo nixos-rebuild switch`.
+- **Reading text from the screen** knows English. For more, set `nixosInstaller.desktop.ocrLanguages`, such as
+  `[ "eng" "deu" ]`, in `configuration.nix`.
 - **More panels and widgets:** Settings → Hub. It shows those that fit the installed iNiR.
 
 `desktop-reset niri` and `desktop-reset inir` go back to the first settings and keep a copy of yours.

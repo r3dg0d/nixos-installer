@@ -611,7 +611,8 @@ nixos_install_once() {
   log "+ nixos-install ${args[*]}"
   # Nix draws its progress bar only on a terminal, so without one stay quiet
   # and show a line now and then.
-  nixos-install "${args[@]}" >>"$LOG_FILE" 2>&1 </dev/null &
+  # In a process group of its own, so that stopping it also stops its children.
+  setsid nixos-install "${args[@]}" >>"$LOG_FILE" 2>&1 </dev/null &
   INSTALL_PID=$!
   show_progress "$INSTALL_PID"
   wait "$INSTALL_PID" || rc=$?
@@ -745,14 +746,22 @@ finish() {
 # ---------- leaving ----------
 INSTALL_PID=''
 on_error() { log "command failed (status $1) at line $2: $3"; }
+# Ends a process group and waits for it: what still runs keeps /mnt busy.
+stop_group() {
+  local i
+  kill -TERM -- "-$1" 2>/dev/null
+  for ((i = 0; i < 100; i++)); do
+    kill -0 -- "-$1" 2>/dev/null || return 0
+    [ "$i" -ne 75 ] || kill -KILL -- "-$1" 2>/dev/null
+    sleep 0.2
+  done
+}
+
 on_exit() {
   local rc=$?
   trap - EXIT ERR INT TERM HUP
   set +e
-  [ -z "$INSTALL_PID" ] || {
-    kill "$INSTALL_PID"
-    wait "$INSTALL_PID"
-  } 2>/dev/null
+  [ -z "$INSTALL_PID" ] || stop_group "$INSTALL_PID"
   if [ "$rc" -ne 0 ]; then
     [ "$DIED" = yes ] || {
       say ""

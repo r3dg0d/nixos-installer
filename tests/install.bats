@@ -99,13 +99,15 @@ type=L, name=nixos' ]
 }
 
 @test "Ctrl+C during the installation cleans up" {
-  hook nixos-install 'kill -INT "$(cat "$T/pid")"; /bin/sleep 5 || command -p sleep 5'
+  # Like Nix below nixos-install, the child outlives a kill of its parent only.
+  hook nixos-install 'python3 -c "import time; time.sleep(30)" & echo $! >"$T/child"; kill -INT "$(cat "$T/pid")"; wait'
   pw="$(password_file)"
   # Tests that run in parallel start with SIGINT ignored, which bash cannot undo.
   run bash -c 'echo $$ >"$T/pid"; exec python3 -c "import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execv(sys.argv[1], sys.argv[1:])" "$REPO/install.sh" --defaults --user sam --disk /dev/vda --confirm-wipe /dev/vda --password-file "$1"' _ "$pw"
   assert_status 130
   assert_output "Stopped"
   [ ! -s "$T/mounted" ]
+  ! kill -0 "$(cat "$T/child")" 2>/dev/null
 }
 
 @test "no network stops before the disk is touched" {
